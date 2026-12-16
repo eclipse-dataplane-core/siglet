@@ -17,6 +17,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{DateTime, TimeDelta, Utc};
 use dataplane_sdk::core::db::memory::MemoryContext;
 use dataplane_sdk::core::db::tx::TransactionalContext;
+use dataplane_sdk::core::error::HandlerError;
 use dataplane_sdk::core::handler::DataFlowHandler;
 use dataplane_sdk::core::model::data_address::{DataAddress, EndpointProperty};
 use dataplane_sdk::core::model::data_flow::{DataFlow, DataFlowState, DataFlowType};
@@ -123,6 +124,59 @@ async fn test_on_start_creates_token() {
 
     let result = handler.on_suspend(&mut tx, &flow).await;
     assert!(result.is_ok());
+}
+
+/// Consumer pull: the provider issues the data address, so the DPS spec requires a data address
+/// supplied with /start to be rejected with a client error.
+#[tokio::test]
+async fn test_on_start_rejects_data_address_for_consumer_pull() {
+    let handler = SigletDataFlowHandler::builder()
+        .token_store(Arc::new(MemoryTokenStore::new()))
+        .token_manager(create_jwt_token_manager())
+        .dataplane_id("test-dataplane")
+        .transfer_type_mappings(http_pull_mappings())
+        .build();
+
+    let data_address = DataAddress::builder()
+        .endpoint_type("HttpData")
+        .endpoint("https://example.com/data")
+        .endpoint_properties(vec![])
+        .build();
+    let flow = create_test_flow_with_data_address("flow-1", "participant-1", "http-pull", data_address);
+
+    let context = MemoryContext;
+    let mut tx = context.begin().await.unwrap();
+
+    let result = handler.on_start(&mut tx, &flow).await;
+    assert!(
+        matches!(result, Err(HandlerError::InvalidRequest(_))),
+        "expected InvalidRequest, got {result:?}"
+    );
+}
+
+/// Provider push: the data address on /start is the consumer's destination and is accepted.
+#[tokio::test]
+async fn test_on_start_accepts_data_address_for_push() {
+    let handler = SigletDataFlowHandler::builder()
+        .token_store(Arc::new(MemoryTokenStore::new()))
+        .token_manager(create_jwt_token_manager())
+        .dataplane_id("test-dataplane")
+        .transfer_type_mappings(http_push_mappings())
+        .build();
+
+    let data_address = DataAddress::builder()
+        .endpoint_type("HttpData")
+        .endpoint("https://consumer.example.com/inbox")
+        .endpoint_properties(vec![])
+        .build();
+    let flow = create_test_flow_with_data_address("flow-1", "participant-1", "http-push", data_address);
+
+    let context = MemoryContext;
+    let mut tx = context.begin().await.unwrap();
+
+    let response = handler.on_start(&mut tx, &flow).await.unwrap();
+    assert_eq!(response.state, DataFlowState::Started);
+    assert!(response.data_address.is_none());
 }
 
 #[tokio::test]
