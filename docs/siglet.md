@@ -608,7 +608,7 @@ Siglet implements the DPS `DataFlowHandler` trait to participate in flow lifecyc
 
 | Event          | Provider Behaviour                                                              | Consumer Behaviour                                                        |
 |----------------|---------------------------------------------------------------------------------|---------------------------------------------------------------------------|
-| `on_start`     | Generates JWT + refresh token pair; returns `DataAddress` with token properties | —                                                                         |
+| `on_start`     | Generates JWT + refresh token pair; returns `DataAddress` with token properties. For consumer pull, a `DataAddress` supplied with `/start` is rejected with HTTP 400 | —                                                                         |
 | `on_prepare`   | —                                                                               | Generates token pair for client-initiated transfers                       |
 | `on_started`   | —                                                                               | Receives `DataAddress` from provider; caches access token + refresh token |
 | `on_terminate` | Revokes token (removes from renewable store)                                    | Removes cached token                                                      |

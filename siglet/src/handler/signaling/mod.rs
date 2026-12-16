@@ -435,6 +435,14 @@ impl<Tx: Send> DataFlowHandler for SigletDataFlowHandler<Tx> {
 
     async fn on_start(&self, _tx: &mut Self::Transaction, flow: &DataFlow) -> HandlerResult<DataFlowStatusMessage> {
         let transfer_type = self.get_transfer_type(flow).await?;
+        // Consumer pull: this data plane issues the data address. The DPS spec requires a data
+        // address supplied with /start to be rejected with a 4xx (InvalidRequest -> HTTP 400).
+        if transfer_type.token_source == TokenSource::Provider && flow.data_address.is_some() {
+            return Err(HandlerError::InvalidRequest(format!(
+                "A data address must not be supplied with /start for consumer pull flow '{}' (profile '{}')",
+                flow.id, flow.profile
+            )));
+        }
         self.handle_flow(flow, &transfer_type, TokenSource::Provider, DataFlowState::Started)
             .await
     }
