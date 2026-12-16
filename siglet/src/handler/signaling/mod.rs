@@ -281,17 +281,25 @@ impl<Tx> SigletDataFlowHandler<Tx> {
             .map_err(|e| HandlerError::Generic(format!("Failed to generate token pair: {}", e).into()))
     }
 
+    /// Removes the token held for the flow, whether this data plane issued it (revoked through the
+    /// token manager) or received it from the counterparty (removed from the token store).
+    ///
+    /// A flow may legitimately have no token: suspension already removed it, the counterparty is
+    /// the token source, or no data address was ever received. Cleanup is therefore idempotent and
+    /// a missing token is not an error; otherwise such a flow could never be terminated.
     async fn cleanup_tokens(&self, flow: &DataFlow, participant_context: &ParticipantContext) -> HandlerResult<()> {
         // TODO only revoke if this data plane is the token source, otherwise remove from the cache
         match self.token_manager.revoke_token(participant_context, &flow.id).await {
             Ok(_) => Ok(()),
             Err(TokenError::TokenNotFound { .. }) => {
-                // Ignore NotFound errors
-                self.token_store
+                match self
+                    .token_store
                     .remove_token(participant_context.id.as_str(), flow.id.as_str())
                     .await
-                    .map_err(|e| HandlerError::Generic(format!("Failed to remove token: {}", e).into()))?;
-                Ok(())
+                {
+                    Ok(_) | Err(TokenError::TokenNotFound { .. }) => Ok(()),
+                    Err(e) => Err(HandlerError::Generic(format!("Failed to remove token: {}", e).into())),
+                }
             }
             Err(e) => Err(HandlerError::Generic(format!("Failed to revoke token: {}", e).into())),
         }
