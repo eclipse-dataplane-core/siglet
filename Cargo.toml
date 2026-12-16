@@ -43,3 +43,9 @@ dsdk-facet-core = { git = "https://github.com/eclipse-dataplane-core/dsdk-facet-
 dsdk-facet-postgres = { git = "https://github.com/eclipse-dataplane-core/dsdk-facet-rs", rev = "059fc77e55f62c9302f4fd91d23e83340d6f4a91" }
 dsdk-facet-hashicorp-vault = { git = "https://github.com/eclipse-dataplane-core/dsdk-facet-rs", rev = "059fc77e55f62c9302f4fd91d23e83340d6f4a91" }
 dsdk-facet-testcontainers = { git = "https://github.com/eclipse-dataplane-core/dsdk-facet-rs", rev = "059fc77e55f62c9302f4fd91d23e83340d6f4a91" }
+# TEMPORARY: the SDK validates the flow state before calling the handler on resume/started and maps
+# invalid transitions to HTTP 400 (dataplane-sdk-rust#90), merged but not yet released. Remove these
+# entries and bump the dataplane-sdk* versions once the next SDK release is published on crates.io.
+dataplane-sdk = { git = "https://github.com/eclipse-dataplane-core/dataplane-sdk-rust", rev = "b7e0e6107528552c1d6ed7140b6df3e5171fd660" }
+dataplane-sdk-axum = { git = "https://github.com/eclipse-dataplane-core/dataplane-sdk-rust", rev = "b7e0e6107528552c1d6ed7140b6df3e5171fd660" }
+dataplane-sdk-postgres = { git = "https://github.com/eclipse-dataplane-core/dataplane-sdk-rust", rev = "b7e0e6107528552c1d6ed7140b6df3e5171fd660" }

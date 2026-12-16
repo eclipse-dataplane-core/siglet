@@ -19,14 +19,16 @@ use dataplane_sdk::core::db::memory::MemoryContext;
 use dataplane_sdk::core::db::tx::TransactionalContext;
 use dataplane_sdk::core::handler::DataFlowHandler;
 use dataplane_sdk::core::model::data_address::{DataAddress, EndpointProperty};
-use dataplane_sdk::core::model::data_flow::{DataFlow, DataFlowType};
+use dataplane_sdk::core::model::data_flow::{DataFlow, DataFlowState, DataFlowType};
 use dsdk_facet_core::context::ParticipantContext;
 use dsdk_facet_core::jwt::test_fixtures::{
     StaticSigningKeyResolver, StaticVerificationKeyResolver, generate_ed25519_keypair_pem,
 };
 use dsdk_facet_core::jwt::{JwkSet, JwkSetProvider, KeyFormat, LocalJwtGenerator, LocalJwtVerifier, SigningAlgorithm};
 use dsdk_facet_core::token::client::{MemoryTokenStore, TokenStore};
-use dsdk_facet_core::token::manager::{JwtTokenManager, MemoryRenewableTokenStore, ValidatedServerSecret};
+use dsdk_facet_core::token::manager::{
+    JwtTokenManager, MemoryRenewableTokenStore, TokenManager, ValidatedServerSecret,
+};
 use dsdk_facet_core::util::clock::{Clock, MockClock};
 use serde_json::Value;
 use siglet::config::{ClaimMapping, EndpointMapping, TokenSource, TransferType};
@@ -220,6 +222,181 @@ async fn test_on_terminate_removes_received_token() {
 
     let participant_ctx = ParticipantContext::builder().id("context-1").build();
     assert!(token_store.get_token(&participant_ctx, "flow-1").await.is_err());
+}
+
+fn authorization(response: &dataplane_sdk::core::model::messages::DataFlowStatusMessage) -> String {
+    response
+        .data_address
+        .as_ref()
+        .expect("data address should be present")
+        .get_property("authorization")
+        .expect("authorization should be present")
+        .to_string()
+}
+
+fn http_push_mappings() -> HashMap<String, TransferType> {
+    let mut mappings = HashMap::new();
+    mappings.insert(
+        "http-push".to_string(),
+        TransferType::builder()
+            .transfer_type("http-push".to_string())
+            .endpoint_type("HTTP".to_string())
+            .endpoint("https://push.example.com".to_string())
+            .token_source(TokenSource::Client)
+            .build(),
+    );
+    mappings
+}
+
+/// Consumer pull, provider side: resuming a suspended flow issues a new token in a new data
+/// address, and only the new token is accepted.
+#[tokio::test]
+async fn test_on_resume_provider_issues_new_token() {
+    let token_manager = create_jwt_token_manager();
+    let handler = SigletDataFlowHandler::builder()
+        .token_store(Arc::new(MemoryTokenStore::new()))
+        .token_manager(token_manager.clone())
+        .dataplane_id("test-dataplane")
+        .transfer_type_mappings(http_pull_mappings())
+        .build();
+
+    let mut flow = create_test_flow("flow-1", "participant-1", "http-pull");
+
+    let context = MemoryContext;
+    let mut tx = context.begin().await.unwrap();
+
+    let started = handler.on_start(&mut tx, &flow).await.unwrap();
+    let original_token = authorization(&started);
+    handler.on_suspend(&mut tx, &flow).await.unwrap();
+    flow.state = DataFlowState::Suspended;
+
+    let resumed = handler.on_resume(&mut tx, &flow).await.unwrap();
+    assert_eq!(resumed.state, DataFlowState::Started);
+    let data_address = resumed
+        .data_address
+        .as_ref()
+        .expect("resume must return a data address");
+    assert_eq!(data_address.endpoint, "https://pull.example.com");
+    let new_token = authorization(&resumed);
+    assert_ne!(new_token, original_token);
+
+    assert!(
+        token_manager
+            .validate_token(Some("context-1"), "participant-1", &new_token)
+            .await
+            .is_ok(),
+        "the token issued on resume must be valid"
+    );
+    assert!(
+        token_manager
+            .validate_token(Some("context-1"), "participant-1", &original_token)
+            .await
+            .is_err(),
+        "the token revoked on suspend must stay invalid"
+    );
+}
+
+/// A retried resume for a flow that is already STARTED and still holds an issued token replaces it
+/// rather than adding a second valid token.
+#[tokio::test]
+async fn test_on_resume_provider_revokes_previous_token() {
+    let token_manager = create_jwt_token_manager();
+    let handler = SigletDataFlowHandler::builder()
+        .token_store(Arc::new(MemoryTokenStore::new()))
+        .token_manager(token_manager.clone())
+        .dataplane_id("test-dataplane")
+        .transfer_type_mappings(http_pull_mappings())
+        .build();
+
+    let mut flow = create_test_flow("flow-1", "participant-1", "http-pull");
+
+    let context = MemoryContext;
+    let mut tx = context.begin().await.unwrap();
+
+    let original_token = authorization(&handler.on_start(&mut tx, &flow).await.unwrap());
+    // A retried resume reaches a flow that is already STARTED and still holds its token.
+    flow.state = DataFlowState::Started;
+    let new_token = authorization(&handler.on_resume(&mut tx, &flow).await.unwrap());
+
+    assert!(
+        token_manager
+            .validate_token(Some("context-1"), "participant-1", &new_token)
+            .await
+            .is_ok()
+    );
+    assert!(
+        token_manager
+            .validate_token(Some("context-1"), "participant-1", &original_token)
+            .await
+            .is_err(),
+        "the previously issued token must be revoked on resume"
+    );
+}
+
+/// Consumer pull, consumer side: the data address sent with the resume signal is stored, and no
+/// data address is returned.
+#[tokio::test]
+async fn test_on_resume_consumer_stores_received_token() {
+    let token_store = Arc::new(MemoryTokenStore::new());
+    let handler = SigletDataFlowHandler::builder()
+        .token_store(token_store.clone())
+        .token_manager(create_jwt_token_manager())
+        .dataplane_id("test-dataplane")
+        .transfer_type_mappings(http_pull_mappings())
+        .build();
+
+    let data_address = DataAddress::builder()
+        .endpoint_type("HttpData")
+        .endpoint("https://example.com/data")
+        .endpoint_properties(vec![
+            create_endpoint_property("authorization", "resumed-access-token"),
+            create_endpoint_property("refreshToken", "resumed-refresh-token"),
+            create_endpoint_property("refreshEndpoint", "https://example.com/refresh"),
+            create_endpoint_property("expiresIn", "3600"),
+        ])
+        .build();
+    let mut flow = create_test_flow_with_data_address("flow-1", "participant-1", "http-pull", data_address);
+    flow.kind = DataFlowType::Consumer;
+    flow.state = DataFlowState::Suspended;
+
+    let context = MemoryContext;
+    let mut tx = context.begin().await.unwrap();
+
+    let resumed = handler.on_resume(&mut tx, &flow).await.unwrap();
+    assert_eq!(resumed.state, DataFlowState::Started);
+    assert!(resumed.data_address.is_none());
+
+    let participant_ctx = ParticipantContext::builder().id("context-1").build();
+    let saved = token_store.get_token(&participant_ctx, "flow-1").await.unwrap();
+    assert_eq!(saved.token, "resumed-access-token");
+    assert_eq!(saved.refresh_token, "resumed-refresh-token");
+    assert_eq!(saved.endpoint, "https://example.com/data");
+}
+
+/// Provider push, consumer side: the consumer is the token source, so resume issues a new token
+/// in a new data address, as on prepare.
+#[tokio::test]
+async fn test_on_resume_consumer_issues_new_token_for_push() {
+    let handler = SigletDataFlowHandler::builder()
+        .token_store(Arc::new(MemoryTokenStore::new()))
+        .token_manager(create_jwt_token_manager())
+        .dataplane_id("test-dataplane")
+        .transfer_type_mappings(http_push_mappings())
+        .build();
+
+    let mut flow = create_test_flow("flow-1", "participant-1", "http-push");
+    flow.kind = DataFlowType::Consumer;
+
+    let context = MemoryContext;
+    let mut tx = context.begin().await.unwrap();
+
+    let prepared = authorization(&handler.on_prepare(&mut tx, &flow).await.unwrap());
+    handler.on_suspend(&mut tx, &flow).await.unwrap();
+    flow.state = DataFlowState::Suspended;
+
+    let resumed = handler.on_resume(&mut tx, &flow).await.unwrap();
+    assert_eq!(resumed.state, DataFlowState::Started);
+    assert_ne!(authorization(&resumed), prepared);
 }
 
 #[tokio::test]
