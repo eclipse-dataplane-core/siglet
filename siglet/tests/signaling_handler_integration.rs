@@ -146,6 +146,82 @@ async fn test_on_suspend_succeeds() {
     assert!(result.is_ok());
 }
 
+/// Suspension removes the issued token; terminating the suspended flow must still succeed, as
+/// TERMINATED is reachable from every non-terminal state.
+#[tokio::test]
+async fn test_on_terminate_after_suspend_succeeds() {
+    let token_store = Arc::new(MemoryTokenStore::new());
+    let handler = SigletDataFlowHandler::builder()
+        .token_store(token_store)
+        .token_manager(create_jwt_token_manager())
+        .dataplane_id("test-dataplane")
+        .transfer_type_mappings(http_pull_mappings())
+        .build();
+
+    let flow = create_test_flow("flow-1", "participant-1", "http-pull");
+
+    let context = MemoryContext;
+    let mut tx = context.begin().await.unwrap();
+
+    handler.on_start(&mut tx, &flow).await.unwrap();
+    handler.on_suspend(&mut tx, &flow).await.unwrap();
+
+    let result = handler.on_terminate(&mut tx, &flow).await;
+    assert!(result.is_ok(), "terminate after suspend failed: {result:?}");
+}
+
+/// A flow for which no token was ever issued or received can be terminated.
+#[tokio::test]
+async fn test_on_terminate_without_token_succeeds() {
+    let handler = SigletDataFlowHandler::builder()
+        .token_store(Arc::new(MemoryTokenStore::new()))
+        .token_manager(create_jwt_token_manager())
+        .dataplane_id("test-dataplane")
+        .transfer_type_mappings(http_pull_mappings())
+        .build();
+
+    let flow = create_test_flow("flow-1", "participant-1", "http-pull");
+
+    let context = MemoryContext;
+    let mut tx = context.begin().await.unwrap();
+
+    let result = handler.on_terminate(&mut tx, &flow).await;
+    assert!(result.is_ok(), "terminate without token failed: {result:?}");
+}
+
+/// A received token stored by `on_started` is removed on terminate.
+#[tokio::test]
+async fn test_on_terminate_removes_received_token() {
+    let token_store = Arc::new(MemoryTokenStore::new());
+    let handler = SigletDataFlowHandler::builder()
+        .token_store(token_store.clone())
+        .token_manager(create_jwt_token_manager())
+        .dataplane_id("test-dataplane")
+        .transfer_type_mappings(http_pull_mappings())
+        .build();
+
+    let data_address = DataAddress::builder()
+        .endpoint_type("HttpData")
+        .endpoint("https://example.com/data")
+        .endpoint_properties(vec![
+            create_endpoint_property("authorization", "access-token-value"),
+            create_endpoint_property("refreshToken", "refresh-token-value"),
+            create_endpoint_property("refreshEndpoint", "https://example.com/refresh"),
+            create_endpoint_property("expiresIn", "3600"),
+        ])
+        .build();
+    let flow = create_test_flow_with_data_address("flow-1", "participant-1", "http-pull", data_address);
+
+    let context = MemoryContext;
+    let mut tx = context.begin().await.unwrap();
+
+    handler.on_started(&mut tx, &flow).await.unwrap();
+    handler.on_terminate(&mut tx, &flow).await.unwrap();
+
+    let participant_ctx = ParticipantContext::builder().id("context-1").build();
+    assert!(token_store.get_token(&participant_ctx, "flow-1").await.is_err());
+}
+
 #[tokio::test]
 async fn test_on_started_saves_token_to_store() {
     let token_store = Arc::new(MemoryTokenStore::new());
