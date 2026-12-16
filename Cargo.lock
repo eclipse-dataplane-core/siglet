@@ -1557,8 +1557,7 @@ dependencies = [
 [[package]]
 name = "dataplane-sdk"
 version = "0.1.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c80d301a5347e5620abac8b8f9b61c798096864b8f192c1e42899d694f66536a"
+source = "git+https://github.com/eclipse-dataplane-core/dataplane-sdk-rust?rev=b7e0e6107528552c1d6ed7140b6df3e5171fd660#b7e0e6107528552c1d6ed7140b6df3e5171fd660"
 dependencies = [
  "async-trait",
  "bon",
@@ -1573,8 +1572,7 @@ dependencies = [
 [[package]]
 name = "dataplane-sdk-axum"
 version = "0.1.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "667223261acde9da080e0c12a39850f97f0ee4684e7bdd6f3e34bb4821854590"
+source = "git+https://github.com/eclipse-dataplane-core/dataplane-sdk-rust?rev=b7e0e6107528552c1d6ed7140b6df3e5171fd660#b7e0e6107528552c1d6ed7140b6df3e5171fd660"
 dependencies = [
  "anyhow",
  "axum",
@@ -1587,8 +1585,7 @@ dependencies = [
 [[package]]
 name = "dataplane-sdk-postgres"
 version = "0.1.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7e85586b3a85ddaeafb8c2851b6be28fc931e97faeb78ef65c376161dc305982"
+source = "git+https://github.com/eclipse-dataplane-core/dataplane-sdk-rust?rev=b7e0e6107528552c1d6ed7140b6df3e5171fd660#b7e0e6107528552c1d6ed7140b6df3e5171fd660"
 dependencies = [
  "async-trait",
  "bon",

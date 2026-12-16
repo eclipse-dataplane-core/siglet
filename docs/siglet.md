@@ -13,7 +13,7 @@ of a data transfer it serves:
 
 Siglet integrates with the control plane via
 the [Data Plane Signaling (DPS) protocol](https://github.com/eclipse-dataplane-signaling/dataplane-signaling), which
-drives the token lifecycle through flow events (`on_start`, `on_prepare`, `on_started`, `on_terminate`).
+drives the token lifecycle through flow events (`on_start`, `on_prepare`, `on_started`, `on_suspend`, `on_resume`, `on_terminate`).
 
 Siglet exposes four HTTP servers:
 
@@ -613,8 +613,9 @@ Siglet implements the DPS `DataFlowHandler` trait to participate in flow lifecyc
 | `on_started`   | —                                                                               | Receives `DataAddress` from provider; caches access token + refresh token |
 | `on_terminate` | Revokes token (removes from renewable store)                                    | Removes cached token                                                      |
 | `on_suspend`   | Revokes token                                                                   | Removes cached token                                                      |
+| `on_resume`    | Revokes any previous token; generates a new pair and returns a new `DataAddress` | Caches the `DataAddress` sent with the resume signal; for client-initiated transfers generates a new token pair |
 
-The `DataAddress` returned on `on_start` / `on_prepare` contains the following properties:
+The `DataAddress` returned on `on_start` / `on_prepare` / `on_resume` contains the following properties:
 
 | Property          | Description                                         |
 |-------------------|-----------------------------------------------------|

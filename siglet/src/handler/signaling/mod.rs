@@ -22,7 +22,7 @@ use dataplane_sdk::core::{
     error::HandlerResult,
     handler::DataFlowHandler,
     model::{
-        data_flow::{DataFlow, DataFlowState},
+        data_flow::{DataFlow, DataFlowState, DataFlowType},
         messages::DataFlowStatusMessage,
     },
 };
@@ -305,106 +305,19 @@ impl<Tx> SigletDataFlowHandler<Tx> {
         }
     }
 
-    /// Extracts a ParticipantContext from a DataFlow
-    ///
-    /// This helper reduces duplication across handler methods that need
-    /// to create participant context from flow data.
-    fn build_participant_context(flow: &DataFlow) -> ParticipantContext {
-        ParticipantContext::builder()
-            .id(flow.participant_context_id.clone())
-            .identifier(flow.participant_id.clone())
-            .audience(flow.participant_id.clone())
-            .build()
-    }
-
-    /// Builds a DataFlowResponseMessage with an optional data address.
-    fn build_response(
-        &self,
-        flow_id: &str,
-        state: DataFlowState,
-        data_address: Option<DataAddress>,
-    ) -> DataFlowStatusMessage {
-        DataFlowStatusMessage::builder()
-            .data_flow_id(flow_id)
-            .state(state)
-            .maybe_data_address(data_address)
-            .build()
-    }
-
-    /// Shared implementation for `on_start` and `on_prepare`.
-    ///
-    /// Generates a token only when the transfer type's source matches `required_source`,
-    /// then wraps the result in a response with the given `state`.
-    async fn handle_flow(
-        &self,
-        flow: &DataFlow,
-        required_source: TokenSource,
-        state: DataFlowState,
-    ) -> HandlerResult<DataFlowStatusMessage> {
-        let transfer_type = self.get_transfer_type(flow).await?;
-
-        // When this data plane is not the token source for the transfer type, nothing further
-        // about it is resolved or validated. In particular an endpoint mapping that matches
-        // nothing must not fail a flow we are not issuing a token for.
-        if transfer_type.token_source != required_source {
-            return Ok(self.build_response(&flow.id, state, None));
+    /// Revokes any token this data plane issued for the flow. A missing token is not an error.
+    async fn revoke_issued_token(&self, flow: &DataFlow) -> HandlerResult<()> {
+        let participant_context = Self::build_participant_context(flow);
+        match self.token_manager.revoke_token(&participant_context, &flow.id).await {
+            Ok(_) | Err(TokenError::TokenNotFound { .. }) => Ok(()),
+            Err(e) => Err(HandlerError::Generic(format!("Failed to revoke token: {}", e).into())),
         }
-
-        // Resolve the endpoint before minting anything: a token generated first would be orphaned
-        // if endpoint resolution then failed.
-        let (endpoint, endpoint_mapping) = Self::resolve_endpoint(&transfer_type, flow)?;
-
-        let participant_context = Self::build_participant_context(flow);
-        let pair = self
-            .generate_token(
-                &participant_context,
-                &transfer_type,
-                endpoint_mapping,
-                flow,
-                required_source,
-            )
-            .await?;
-
-        let properties = if transfer_type.tx_renewal_support {
-            Self::create_tx_renewal_properties(&flow.participant_id, &pair)
-        } else {
-            Self::create_auth_properties(&pair)
-        };
-
-        let data_address = DataAddress::builder()
-            .endpoint_type(&transfer_type.endpoint_type)
-            .endpoint(endpoint)
-            .endpoint_properties(properties)
-            .build();
-
-        Ok(self.build_response(&flow.id, state, Some(data_address)))
-    }
-}
-
-#[async_trait::async_trait]
-impl<Tx: Send> DataFlowHandler for SigletDataFlowHandler<Tx> {
-    type Transaction = Tx;
-
-    async fn can_handle(&self, flow: &DataFlow) -> HandlerResult<bool> {
-        Ok(self.resolve_transfer_type(flow).await?.is_some())
     }
 
-    async fn on_start(&self, _tx: &mut Self::Transaction, flow: &DataFlow) -> HandlerResult<DataFlowStatusMessage> {
-        self.handle_flow(flow, TokenSource::Provider, DataFlowState::Started)
-            .await
-    }
-
-    async fn on_prepare(&self, _tx: &mut Self::Transaction, flow: &DataFlow) -> HandlerResult<DataFlowStatusMessage> {
-        self.handle_flow(flow, TokenSource::Client, DataFlowState::Prepared)
-            .await
-    }
-
-    async fn on_terminate(&self, _tx: &mut Self::Transaction, flow: &DataFlow) -> HandlerResult<()> {
-        let participant_context = Self::build_participant_context(flow);
-        self.cleanup_tokens(flow, &participant_context).await
-    }
-
-    async fn on_started(&self, _tx: &mut Self::Transaction, flow: &DataFlow) -> HandlerResult<()> {
+    /// Stores the token carried by the data address the counterparty sent for the flow, so it can
+    /// be retrieved and renewed through the token client. Does nothing when the flow carries no
+    /// data address.
+    async fn store_received_token(&self, flow: &DataFlow) -> HandlerResult<()> {
         if let Some(data_address) = flow.data_address.as_ref() {
             let transfer_type = self.get_transfer_type(flow).await?;
             let renewal_properties = if transfer_type.tx_renewal_support {
@@ -437,10 +350,143 @@ impl<Tx: Send> DataFlowHandler for SigletDataFlowHandler<Tx> {
         Ok(())
     }
 
+    /// Extracts a ParticipantContext from a DataFlow
+    ///
+    /// This helper reduces duplication across handler methods that need
+    /// to create participant context from flow data.
+    fn build_participant_context(flow: &DataFlow) -> ParticipantContext {
+        ParticipantContext::builder()
+            .id(flow.participant_context_id.clone())
+            .identifier(flow.participant_id.clone())
+            .audience(flow.participant_id.clone())
+            .build()
+    }
+
+    /// Builds a DataFlowResponseMessage with an optional data address.
+    fn build_response(
+        &self,
+        flow_id: &str,
+        state: DataFlowState,
+        data_address: Option<DataAddress>,
+    ) -> DataFlowStatusMessage {
+        DataFlowStatusMessage::builder()
+            .data_flow_id(flow_id)
+            .state(state)
+            .maybe_data_address(data_address)
+            .build()
+    }
+
+    /// Shared implementation for `on_start`, `on_prepare` and `on_resume`.
+    ///
+    /// Generates a token only when the transfer type's source matches `required_source`,
+    /// then wraps the result in a response with the given `state`.
+    async fn handle_flow(
+        &self,
+        flow: &DataFlow,
+        transfer_type: &TransferType,
+        required_source: TokenSource,
+        state: DataFlowState,
+    ) -> HandlerResult<DataFlowStatusMessage> {
+        // When this data plane is not the token source for the transfer type, nothing further
+        // about it is resolved or validated. In particular an endpoint mapping that matches
+        // nothing must not fail a flow we are not issuing a token for.
+        if transfer_type.token_source != required_source {
+            return Ok(self.build_response(&flow.id, state, None));
+        }
+
+        // Resolve the endpoint before minting anything: a token generated first would be orphaned
+        // if endpoint resolution then failed.
+        let (endpoint, endpoint_mapping) = Self::resolve_endpoint(transfer_type, flow)?;
+
+        let participant_context = Self::build_participant_context(flow);
+        let pair = self
+            .generate_token(
+                &participant_context,
+                transfer_type,
+                endpoint_mapping,
+                flow,
+                required_source,
+            )
+            .await?;
+
+        let properties = if transfer_type.tx_renewal_support {
+            Self::create_tx_renewal_properties(&flow.participant_id, &pair)
+        } else {
+            Self::create_auth_properties(&pair)
+        };
+
+        let data_address = DataAddress::builder()
+            .endpoint_type(&transfer_type.endpoint_type)
+            .endpoint(endpoint)
+            .endpoint_properties(properties)
+            .build();
+
+        Ok(self.build_response(&flow.id, state, Some(data_address)))
+    }
+}
+
+#[async_trait::async_trait]
+impl<Tx: Send> DataFlowHandler for SigletDataFlowHandler<Tx> {
+    type Transaction = Tx;
+
+    async fn can_handle(&self, flow: &DataFlow) -> HandlerResult<bool> {
+        Ok(self.resolve_transfer_type(flow).await?.is_some())
+    }
+
+    async fn on_start(&self, _tx: &mut Self::Transaction, flow: &DataFlow) -> HandlerResult<DataFlowStatusMessage> {
+        let transfer_type = self.get_transfer_type(flow).await?;
+        self.handle_flow(flow, &transfer_type, TokenSource::Provider, DataFlowState::Started)
+            .await
+    }
+
+    async fn on_prepare(&self, _tx: &mut Self::Transaction, flow: &DataFlow) -> HandlerResult<DataFlowStatusMessage> {
+        let transfer_type = self.get_transfer_type(flow).await?;
+        self.handle_flow(flow, &transfer_type, TokenSource::Client, DataFlowState::Prepared)
+            .await
+    }
+
+    async fn on_terminate(&self, _tx: &mut Self::Transaction, flow: &DataFlow) -> HandlerResult<()> {
+        let participant_context = Self::build_participant_context(flow);
+        self.cleanup_tokens(flow, &participant_context).await
+    }
+
+    async fn on_started(&self, _tx: &mut Self::Transaction, flow: &DataFlow) -> HandlerResult<()> {
+        self.store_received_token(flow).await
+    }
+
     async fn on_suspend(&self, _tx: &mut Self::Transaction, flow: &DataFlow) -> HandlerResult<()> {
         // TODO only revoke if this data plane is the token source, otherwise remove from the cache
         let participant_context = Self::build_participant_context(flow);
         self.cleanup_tokens(flow, &participant_context).await
+    }
+
+    /// Resumes a suspended flow. Suspension removed the flow's token, so access is restored the
+    /// same way it was first granted:
+    ///
+    /// - provider side: when this data plane is the token source (consumer pull), a new token is
+    ///   issued and returned in a new data address, as on start;
+    /// - consumer side: a data address sent by the provider with the resume signal is stored, as on
+    ///   started, and when this data plane is the token source (client-initiated) a new token is
+    ///   issued and returned, as on prepare.
+    ///
+    /// The SDK only calls this for a flow that can be resumed (SUSPENDED, or STARTED for a retry).
+    async fn on_resume(&self, _tx: &mut Self::Transaction, flow: &DataFlow) -> HandlerResult<DataFlowStatusMessage> {
+        let transfer_type = self.get_transfer_type(flow).await?;
+        let required_source = match flow.kind {
+            DataFlowType::Provider => TokenSource::Provider,
+            DataFlowType::Consumer => {
+                self.store_received_token(flow).await?;
+                TokenSource::Client
+            }
+        };
+
+        if transfer_type.token_source == required_source {
+            // Revoke anything still issued for the flow so only the new token grants access.
+            self.revoke_issued_token(flow).await?;
+        }
+
+        self.handle_flow(flow, &transfer_type, required_source, DataFlowState::Started)
+            .await
     }
 }
 
