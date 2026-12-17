@@ -510,6 +510,7 @@ fn create_jwt_components(
                     .maybe_algorithm(cfg.token.signing_algorithm)
                     .build(),
             ))
+            .maybe_token_type(cfg.token.jwt_type.clone())
             .build(),
     );
 

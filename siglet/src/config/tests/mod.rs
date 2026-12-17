@@ -712,6 +712,29 @@ fn test_empty_vault_mount_path() {
 }
 
 #[test]
+fn test_empty_token_jwt_type() {
+    let mut config = create_valid_config();
+    config.token.jwt_type = Some("  ".to_string());
+
+    let result = config.validate();
+    assert!(result.is_err());
+    assert!(
+        result
+            .unwrap_err()
+            .messages()
+            .contains(&"token.jwt_type cannot be empty when set; omit it to use \"JWT\"")
+    );
+}
+
+#[test]
+fn test_valid_token_jwt_type() {
+    let mut config = create_valid_config();
+    config.token.jwt_type = Some("at+jwt".to_string());
+
+    assert!(config.validate().is_ok());
+}
+
+#[test]
 fn test_valid_vault_mount_path() {
     let mut config = create_valid_config();
     config.vault.mount_path = Some("kv".to_string());

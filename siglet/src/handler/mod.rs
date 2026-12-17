@@ -16,7 +16,8 @@ pub mod token;
 
 pub use management::ManagementApiHandler;
 pub use signaling::{
-    CLAIM_AGREEMENT_ID, CLAIM_COUNTER_PARTY_ID, CLAIM_DATASET_ID, CLAIM_PARTICIPANT_ID, SigletDataFlowHandler,
+    CLAIM_AGREEMENT_ID, CLAIM_COUNTER_PARTY_ID, CLAIM_DATA_FLOW_ID, CLAIM_DATASET_ID, CLAIM_PARTICIPANT_ID,
+    SigletDataFlowHandler,
 };
 
 pub use token::TokenApiHandler;

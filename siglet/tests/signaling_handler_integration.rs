@@ -34,7 +34,8 @@ use dsdk_facet_core::util::clock::{Clock, MockClock};
 use serde_json::Value;
 use siglet::config::{ClaimMapping, EndpointMapping, TokenSource, TransferType};
 use siglet::handler::{
-    CLAIM_AGREEMENT_ID, CLAIM_COUNTER_PARTY_ID, CLAIM_DATASET_ID, CLAIM_PARTICIPANT_ID, SigletDataFlowHandler,
+    CLAIM_AGREEMENT_ID, CLAIM_COUNTER_PARTY_ID, CLAIM_DATA_FLOW_ID, CLAIM_DATASET_ID, CLAIM_PARTICIPANT_ID,
+    SigletDataFlowHandler,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -101,6 +102,11 @@ async fn test_on_start_creates_token() {
     );
 
     // Verify additional flow-based claims are present in the JWT
+    assert_eq!(
+        jwt_payload.get(CLAIM_DATA_FLOW_ID).and_then(|v| v.as_str()),
+        Some("flow-1"),
+        "dataFlowId should be present in JWT with correct value"
+    );
     assert_eq!(
         jwt_payload.get(CLAIM_AGREEMENT_ID).and_then(|v| v.as_str()),
         Some("agreement-1"),
@@ -1235,6 +1241,38 @@ async fn test_on_start_mapped_claim_preserves_json_types() {
     assert_eq!(payload["object"], serde_json::json!({"nested": "dataset-1"}));
     assert_eq!(payload["labelCount"], serde_json::json!(0));
     assert_eq!(payload["notSuspended"], Value::Bool(true));
+}
+
+/// The DPS Access Token Claims profile requires `dataFlowId` on every access token, so it is also
+/// set on tokens issued for push transfers, which carry no other flow claims.
+#[tokio::test]
+async fn test_on_prepare_token_contains_data_flow_id() {
+    let handler = SigletDataFlowHandler::builder()
+        .token_store(Arc::new(MemoryTokenStore::new()))
+        .token_manager(create_jwt_token_manager())
+        .dataplane_id("test-dataplane")
+        .transfer_type_mappings(http_push_mappings())
+        .build();
+    let mut flow = create_test_flow("flow-1", "participant-1", "http-push");
+    flow.kind = DataFlowType::Consumer;
+
+    let mut tx = MemoryContext.begin().await.unwrap();
+    let response = handler.on_prepare(&mut tx, &flow).await.unwrap();
+    let payload = decode_jwt_payload(&response);
+
+    assert_eq!(payload[CLAIM_DATA_FLOW_ID], Value::String("flow-1".to_string()));
+    assert_eq!(payload[CLAIM_AGREEMENT_ID], Value::Null);
+}
+
+/// Deployments that already added `dataFlowId` through a claim mapping keep the same value.
+#[tokio::test]
+async fn test_on_start_data_flow_id_claim_mapping_is_compatible() {
+    let mappings = http_pull_mappings_with_claims(vec![claim_mapping("flow.id", CLAIM_DATA_FLOW_ID)]);
+    let flow = create_test_flow("flow-1", "participant-1", "http-pull");
+
+    let payload = start_and_decode(mappings, &flow).await;
+
+    assert_eq!(payload[CLAIM_DATA_FLOW_ID], Value::String("flow-1".to_string()));
 }
 
 #[tokio::test]

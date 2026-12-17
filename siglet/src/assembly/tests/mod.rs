@@ -12,7 +12,9 @@
 
 #![allow(clippy::unwrap_used)]
 
-use crate::assembly::{SIGLET_PC_ID, create_siglet_handler, create_token_manager, generate_server_secret};
+use crate::assembly::{
+    SIGLET_PC_ID, create_jwt_components, create_siglet_handler, create_token_manager, generate_server_secret,
+};
 use crate::config::{SigletConfig, VaultAuth, VaultConfig};
 use crate::handler::SigletDataFlowHandler;
 use crate::transfer_type::TransferTypeMappingRepository;
@@ -476,6 +478,75 @@ fn create_test_config() -> SigletConfig {
         token_api_auth: crate::config::TokenApiAuthConfig::Disabled,
         ..Default::default()
     }
+}
+
+// ============================================================================
+// create_jwt_components() Tests
+// ============================================================================
+
+/// Signs with a fixed Ed25519 key without Vault; only the JWT header is under test.
+struct FixedSigningClient;
+
+#[async_trait]
+impl dsdk_facet_core::vault::VaultSigningClient for FixedSigningClient {
+    fn signing_key_name(&self) -> Option<&str> {
+        None
+    }
+
+    async fn get_key_metadata(
+        &self,
+        _participant_context: &ParticipantContext,
+        key_name: &str,
+        _format: dsdk_facet_core::vault::PublicKeyFormat,
+    ) -> Result<dsdk_facet_core::vault::KeyMetadata, dsdk_facet_core::vault::VaultError> {
+        Ok(dsdk_facet_core::vault::KeyMetadata {
+            key_name: key_name.to_string(),
+            key_type: dsdk_facet_core::jwt::KeyType::Ed25519,
+            keys: vec![],
+            current_version: 1,
+        })
+    }
+
+    async fn sign_content(
+        &self,
+        _participant_context: &ParticipantContext,
+        _key_name: &str,
+        _algorithm: dsdk_facet_core::jwt::SigningAlgorithm,
+        _content: &[u8],
+    ) -> Result<Vec<u8>, dsdk_facet_core::vault::VaultError> {
+        Ok(vec![0u8; 64])
+    }
+}
+
+/// Issues an access token with the generator `create_jwt_components` builds for `cfg` and
+/// returns its JWS `typ` header.
+async fn access_token_type(cfg: &SigletConfig) -> Option<String> {
+    let (generator, _) = create_jwt_components(Arc::new(FixedSigningClient), cfg);
+    let pc = ParticipantContext::builder()
+        .id("participant-1")
+        .identifier("did:web:provider.example.com")
+        .audience("did:web:provider.example.com")
+        .build();
+    let claims = TokenClaims::builder()
+        .sub("did:web:consumer.example.com")
+        .aud("did:web:provider.example.com")
+        .exp(chrono::Utc::now().timestamp() + 3600)
+        .build();
+    let token = generator.generate_token(&pc, claims).await.unwrap();
+    jsonwebtoken::decode_header(&token).unwrap().typ
+}
+
+#[tokio::test]
+async fn test_access_token_type_defaults_to_jwt() {
+    let cfg = create_test_config();
+    assert_eq!(access_token_type(&cfg).await.as_deref(), Some("JWT"));
+}
+
+#[tokio::test]
+async fn test_access_token_type_is_configurable() {
+    let mut cfg = create_test_config();
+    cfg.token.jwt_type = Some("at+jwt".to_string());
+    assert_eq!(access_token_type(&cfg).await.as_deref(), Some("at+jwt"));
 }
 
 // ============================================================================

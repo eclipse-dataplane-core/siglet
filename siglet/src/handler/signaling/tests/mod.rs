@@ -1212,7 +1212,13 @@ async fn test_metadata_is_not_copied_into_claims() {
     keys.sort();
     assert_eq!(
         keys,
-        vec!["agreementId", "counterPartyId", "datasetId", "participantId"]
+        vec![
+            "agreementId",
+            "counterPartyId",
+            "dataFlowId",
+            "datasetId",
+            "participantId"
+        ]
     );
 }
 
