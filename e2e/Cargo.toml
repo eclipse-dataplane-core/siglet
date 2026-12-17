@@ -13,9 +13,9 @@ path = "src/bin/consumer_did_setup.rs"
 tokio = { workspace = true }
 anyhow = "1.0"
 base64 = { workspace = true }
-dsdk-facet-testcontainers = "0.1.1"
-dsdk-facet-core = { version = "0.1.1", features = ["test-fixtures"] }
-dsdk-facet-hashicorp-vault = "0.1.1"
+dsdk-facet-testcontainers = "0.2.0"
+dsdk-facet-core = { version = "0.2.0", features = ["test-fixtures"] }
+dsdk-facet-hashicorp-vault = "0.2.0"
 uuid = { workspace = true }
 serde_json = { workspace = true }
 reqwest = "0.12"

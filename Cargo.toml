@@ -15,6 +15,7 @@ base64 = "0.23"
 bon = "3.9.1"
 chrono = { version = "0.4", features = ["serde"] }
 ed25519-dalek = { version = "3", features = ["pkcs8"] }
+# Must match the jsonwebtoken major used by dsdk-facet: siglet passes jsonwebtoken JWK types to and from facet.
 jsonwebtoken = "12"
 rand = "0.10"
 regex = "1"
@@ -34,22 +35,3 @@ cel = { version = "0.16.1", features = ["json"] }
 
 [workspace.lints.clippy]
 unwrap_used = "deny"
-
-# TEMPORARY: the multi-algorithm signing changes (dsdk-facet-rs#134), the RustCrypto stack bump
-# (jsonwebtoken 12, ed25519-dalek 3, rsa 0.10, pkcs8 0.11; dsdk-facet-rs#144), the optional token
-# renewal data (dsdk-facet-rs#145) and the configurable JWS typ header (dsdk-facet-rs#146) are merged
-# but not yet released, pending Eclipse dependency vetting.
-# Remove this section and bump the dsdk-facet-* versions once the next facet release is published on
-# crates.io. Facet and siglet must use the same jsonwebtoken major: siglet passes jsonwebtoken JWK
-# types to and from facet.
-[patch.crates-io]
-dsdk-facet-core = { git = "https://github.com/eclipse-dataplane-core/dsdk-facet-rs", rev = "0ff32cd87145adbca3e59032dad2ec595500e14b" }
-dsdk-facet-postgres = { git = "https://github.com/eclipse-dataplane-core/dsdk-facet-rs", rev = "0ff32cd87145adbca3e59032dad2ec595500e14b" }
-dsdk-facet-hashicorp-vault = { git = "https://github.com/eclipse-dataplane-core/dsdk-facet-rs", rev = "0ff32cd87145adbca3e59032dad2ec595500e14b" }
-dsdk-facet-testcontainers = { git = "https://github.com/eclipse-dataplane-core/dsdk-facet-rs", rev = "0ff32cd87145adbca3e59032dad2ec595500e14b" }
-# TEMPORARY: the SDK validates the flow state before calling the handler on resume/started and maps
-# invalid transitions to HTTP 400 (dataplane-sdk-rust#90), merged but not yet released. Remove these
-# entries and bump the dataplane-sdk* versions once the next SDK release is published on crates.io.
-dataplane-sdk = { git = "https://github.com/eclipse-dataplane-core/dataplane-sdk-rust", rev = "b7e0e6107528552c1d6ed7140b6df3e5171fd660" }
-dataplane-sdk-axum = { git = "https://github.com/eclipse-dataplane-core/dataplane-sdk-rust", rev = "b7e0e6107528552c1d6ed7140b6df3e5171fd660" }
-dataplane-sdk-postgres = { git = "https://github.com/eclipse-dataplane-core/dataplane-sdk-rust", rev = "b7e0e6107528552c1d6ed7140b6df3e5171fd660" }
