@@ -541,6 +541,19 @@ Returns:
 }
 ```
 
+The cached token comes from the `DataAddress` the provider sent. Following the DPS Token Renewal profile, only
+`authorization` is required:
+
+| Property          | Requirement                             | Without it                                      |
+|-------------------|-----------------------------------------|-------------------------------------------------|
+| `authorization`   | Required                                | The data address is rejected                    |
+| `refreshToken`    | Optional                                | The token is never refreshed                    |
+| `expiresIn`       | Required when `refreshToken` is present | The token is treated as non-expiring            |
+| `refreshEndpoint` | Optional                                | The data address `endpoint` is used for refresh |
+
+A data address that breaks these rules (for example a `refreshToken` without `expiresIn`) is rejected with `400`.
+Transfer types with `txRenewalSupport` still require all of the Tractus-X renewal properties.
+
 Siglet inspects the cached token's expiry. If it is within 5 seconds of expiring, Siglet:
 
 1. Acquires a cluster-wide lock on `{participant_context_id}/{flow_id}` (via the lock manager).
@@ -548,6 +561,10 @@ Siglet inspects the cached token's expiry. If it is within 5 seconds of expiring
    without a second refresh call.
 3. If still expired, calls the provider's refresh endpoint using OAuth2 refresh token grant.
 4. Stores the new token and returns it.
+
+If the token is expiring but the provider sent no `refreshToken`, it cannot be refreshed and Siglet returns
+`410 Gone`. A new token has to be obtained through the control plane, for example by suspending and resuming the
+transfer.
 
 **Applications should reuse the cached token** across requests rather than calling this endpoint on every request. Only
 fetch a new token when the current one is rejected (HTTP 401) by the data endpoint.
@@ -566,9 +583,10 @@ encoded `/`) is rejected with `400` before any store is consulted.
 
 ### Refresh Flow Detail
 
-The refresh endpoint comes from the data address the counterparty sends, so Siglet only calls
-endpoints allowed by `[token.refresh_endpoint_policy]` (see the configuration reference): HTTPS by
-default, optionally restricted to a list of hosts. The endpoint is checked when the token is
+The refresh endpoint comes from the data address the counterparty sends (its `refreshEndpoint`, or
+its `endpoint` when that is missing), so Siglet only calls endpoints allowed by
+`[token.refresh_endpoint_policy]` (see the configuration reference): HTTPS by default, optionally
+restricted to a list of hosts. The endpoint is checked when the token is
 stored (a disallowed endpoint fails the `started` notification) and again before every refresh.
 Redirects are never followed.
 
@@ -610,7 +628,7 @@ Siglet implements the DPS `DataFlowHandler` trait to participate in flow lifecyc
 |----------------|---------------------------------------------------------------------------------|---------------------------------------------------------------------------|
 | `on_start`     | Generates JWT + refresh token pair; returns `DataAddress` with token properties. For consumer pull, a `DataAddress` supplied with `/start` is rejected with HTTP 400 | —                                                                         |
 | `on_prepare`   | —                                                                               | Generates token pair for client-initiated transfers                       |
-| `on_started`   | —                                                                               | Receives `DataAddress` from provider; caches access token + refresh token |
+| `on_started`   | —                                                                               | Receives `DataAddress` from provider; caches access token (+ refresh data when present) |
 | `on_terminate` | Revokes token (removes from renewable store)                                    | Removes cached token                                                      |
 | `on_suspend`   | Revokes token                                                                   | Removes cached token                                                      |
 | `on_resume`    | Revokes any previous token; generates a new pair and returns a new `DataAddress` | Caches the `DataAddress` sent with the resume signal; for client-initiated transfers generates a new token pair |

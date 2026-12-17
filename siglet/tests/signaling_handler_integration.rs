@@ -15,7 +15,7 @@
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{DateTime, TimeDelta, Utc};
-use dataplane_sdk::core::db::memory::MemoryContext;
+use dataplane_sdk::core::db::memory::{MemoryContext, MemoryTransaction};
 use dataplane_sdk::core::db::tx::TransactionalContext;
 use dataplane_sdk::core::error::HandlerError;
 use dataplane_sdk::core::handler::DataFlowHandler;
@@ -26,7 +26,7 @@ use dsdk_facet_core::jwt::test_fixtures::{
     StaticSigningKeyResolver, StaticVerificationKeyResolver, generate_ed25519_keypair_pem,
 };
 use dsdk_facet_core::jwt::{JwkSet, JwkSetProvider, KeyFormat, LocalJwtGenerator, LocalJwtVerifier, SigningAlgorithm};
-use dsdk_facet_core::token::client::{MemoryTokenStore, TokenStore};
+use dsdk_facet_core::token::client::{MemoryTokenStore, TokenData, TokenStore};
 use dsdk_facet_core::token::manager::{
     JwtTokenManager, MemoryRenewableTokenStore, TokenManager, ValidatedServerSecret,
 };
@@ -423,7 +423,7 @@ async fn test_on_resume_consumer_stores_received_token() {
     let participant_ctx = ParticipantContext::builder().id("context-1").build();
     let saved = token_store.get_token(&participant_ctx, "flow-1").await.unwrap();
     assert_eq!(saved.token, "resumed-access-token");
-    assert_eq!(saved.refresh_token, "resumed-refresh-token");
+    assert_eq!(saved.refresh_token.as_deref(), Some("resumed-refresh-token"));
     assert_eq!(saved.endpoint, "https://example.com/data");
 }
 
@@ -496,8 +496,11 @@ async fn test_on_started_saves_token_to_store() {
     assert_eq!(token_data.identifier, "flow-1");
     assert_eq!(token_data.participant_context, "context-1");
     assert_eq!(token_data.token, "access-token-value");
-    assert_eq!(token_data.refresh_token, "refresh-token-value");
-    assert_eq!(token_data.refresh_endpoint, "https://example.com/refresh");
+    assert_eq!(token_data.refresh_token.as_deref(), Some("refresh-token-value"));
+    assert_eq!(
+        token_data.refresh_endpoint.as_deref(),
+        Some("https://example.com/refresh")
+    );
     assert_eq!(token_data.endpoint, data_endpoint);
 }
 
@@ -635,6 +638,154 @@ async fn test_on_started_missing_token_errors() {
     let result = handler.on_started(&mut tx, &flow).await;
     assert!(result.is_err());
     assert!(result.unwrap_err().to_string().contains("authorization"));
+}
+
+// ============================================================================
+// Optional Token Renewal Properties Tests (DPS Token Renewal profile)
+// ============================================================================
+
+/// Builds a consumer-side handler over `token_store` for the DPS `http-pull` transfer type.
+fn consumer_handler(token_store: Arc<MemoryTokenStore>) -> SigletDataFlowHandler<MemoryTransaction> {
+    SigletDataFlowHandler::builder()
+        .token_store(token_store)
+        .token_manager(create_jwt_token_manager())
+        .dataplane_id("test-dataplane")
+        .transfer_type_mappings(http_pull_mappings())
+        .build()
+}
+
+/// Builds an `http-pull` flow whose data address carries the given endpoint properties.
+fn flow_with_properties(properties: &[(&str, &str)]) -> DataFlow {
+    let data_address = DataAddress::builder()
+        .endpoint_type("HttpData")
+        .endpoint("https://example.com/data")
+        .endpoint_properties(
+            properties
+                .iter()
+                .map(|(name, value)| create_endpoint_property(name, value))
+                .collect(),
+        )
+        .build();
+    create_test_flow_with_data_address("flow-1", "participant-1", "http-pull", data_address)
+}
+
+async fn stored_token(token_store: &MemoryTokenStore) -> TokenData {
+    let participant_ctx = ParticipantContext::builder().id("context-1").build();
+    token_store.get_token(&participant_ctx, "flow-1").await.unwrap()
+}
+
+/// The renewal properties are optional: a data address with only `authorization` is stored as is.
+#[tokio::test]
+async fn test_on_started_stores_token_without_renewal_properties() {
+    let token_store = Arc::new(MemoryTokenStore::new());
+    let handler = consumer_handler(token_store.clone());
+    let flow = flow_with_properties(&[("authorization", "access-token")]);
+
+    let mut tx = MemoryContext.begin().await.unwrap();
+    handler.on_started(&mut tx, &flow).await.unwrap();
+
+    let saved = stored_token(&token_store).await;
+    assert_eq!(saved.token, "access-token");
+    assert_eq!(saved.endpoint, "https://example.com/data");
+    assert_eq!(saved.refresh_token, None);
+    assert_eq!(saved.expires_at, None);
+    assert_eq!(saved.refresh_endpoint, None);
+}
+
+/// An `expiresIn` without a `refreshToken` is kept, so the token is served until it expires.
+#[tokio::test]
+async fn test_on_started_stores_expires_in_without_refresh_token() {
+    let token_store = Arc::new(MemoryTokenStore::new());
+    let handler = consumer_handler(token_store.clone());
+    let flow = flow_with_properties(&[("authorization", "access-token"), ("expiresIn", "3600")]);
+
+    let mut tx = MemoryContext.begin().await.unwrap();
+    handler.on_started(&mut tx, &flow).await.unwrap();
+
+    let saved = stored_token(&token_store).await;
+    assert!(saved.expires_at.is_some_and(|expires_at| expires_at > Utc::now()));
+    assert_eq!(saved.refresh_token, None);
+    assert_eq!(saved.refresh_endpoint, None);
+}
+
+/// Without a `refreshEndpoint` the token is refreshed at the data address `endpoint`.
+#[tokio::test]
+async fn test_on_started_defaults_refresh_endpoint_to_endpoint() {
+    let token_store = Arc::new(MemoryTokenStore::new());
+    let handler = consumer_handler(token_store.clone());
+    let flow = flow_with_properties(&[
+        ("authorization", "access-token"),
+        ("refreshToken", "refresh-token"),
+        ("expiresIn", "3600"),
+    ]);
+
+    let mut tx = MemoryContext.begin().await.unwrap();
+    handler.on_started(&mut tx, &flow).await.unwrap();
+
+    let saved = stored_token(&token_store).await;
+    assert_eq!(saved.refresh_token.as_deref(), Some("refresh-token"));
+    assert_eq!(saved.refresh_endpoint.as_deref(), Some("https://example.com/data"));
+}
+
+/// `expiresIn` is required when a `refreshToken` is present.
+#[tokio::test]
+async fn test_on_started_rejects_refresh_token_without_expires_in() {
+    let token_store = Arc::new(MemoryTokenStore::new());
+    let handler = consumer_handler(token_store.clone());
+    let flow = flow_with_properties(&[("authorization", "access-token"), ("refreshToken", "refresh-token")]);
+
+    let mut tx = MemoryContext.begin().await.unwrap();
+    let result = handler.on_started(&mut tx, &flow).await;
+
+    assert!(
+        matches!(&result, Err(HandlerError::InvalidRequest(msg)) if msg.contains("expiresIn")),
+        "{result:?}"
+    );
+    let participant_ctx = ParticipantContext::builder().id("context-1").build();
+    assert!(token_store.get_token(&participant_ctx, "flow-1").await.is_err());
+}
+
+/// The defaulted refresh endpoint is called on refresh, so it is checked against the refresh
+/// endpoint policy like an explicit one (HTTPS only by default).
+#[tokio::test]
+async fn test_on_started_checks_defaulted_refresh_endpoint_against_policy() {
+    let token_store = Arc::new(MemoryTokenStore::new());
+    let handler = consumer_handler(token_store.clone());
+    let data_address = DataAddress::builder()
+        .endpoint_type("HttpData")
+        .endpoint("http://example.com/data")
+        .endpoint_properties(vec![
+            create_endpoint_property("authorization", "access-token"),
+            create_endpoint_property("refreshToken", "refresh-token"),
+            create_endpoint_property("expiresIn", "3600"),
+        ])
+        .build();
+    let flow = create_test_flow_with_data_address("flow-1", "participant-1", "http-pull", data_address);
+
+    let mut tx = MemoryContext.begin().await.unwrap();
+    let error = handler.on_started(&mut tx, &flow).await.unwrap_err().to_string();
+    assert!(error.contains("Refresh endpoint rejected by policy"), "{error}");
+
+    let participant_ctx = ParticipantContext::builder().id("context-1").build();
+    assert!(token_store.get_token(&participant_ctx, "flow-1").await.is_err());
+}
+
+/// Consumer side of resume: a data address without renewal properties is stored as on started.
+#[tokio::test]
+async fn test_on_resume_consumer_stores_token_without_renewal_properties() {
+    let token_store = Arc::new(MemoryTokenStore::new());
+    let handler = consumer_handler(token_store.clone());
+    let mut flow = flow_with_properties(&[("authorization", "resumed-access-token")]);
+    flow.kind = DataFlowType::Consumer;
+    flow.state = DataFlowState::Suspended;
+
+    let mut tx = MemoryContext.begin().await.unwrap();
+    let resumed = handler.on_resume(&mut tx, &flow).await.unwrap();
+    assert_eq!(resumed.state, DataFlowState::Started);
+
+    let saved = stored_token(&token_store).await;
+    assert_eq!(saved.token, "resumed-access-token");
+    assert_eq!(saved.refresh_token, None);
 }
 
 // ============================================================================

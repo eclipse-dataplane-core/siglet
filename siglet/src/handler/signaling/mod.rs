@@ -315,8 +315,8 @@ impl<Tx> SigletDataFlowHandler<Tx> {
     }
 
     /// Stores the token carried by the data address the counterparty sent for the flow, so it can
-    /// be retrieved and renewed through the token client. Does nothing when the flow carries no
-    /// data address.
+    /// be retrieved, and renewed when the data address carries renewal data, through the token
+    /// client. Does nothing when the flow carries no data address.
     async fn store_received_token(&self, flow: &DataFlow) -> HandlerResult<()> {
         if let Some(data_address) = flow.data_address.as_ref() {
             let transfer_type = self.get_transfer_type(flow).await?;
@@ -325,9 +325,13 @@ impl<Tx> SigletDataFlowHandler<Tx> {
             } else {
                 read_renewal_properties(data_address)?
             };
-            self.refresh_endpoint_policy
-                .check(&renewal_properties.refresh_endpoint)
-                .map_err(|e| HandlerError::Generic(e.to_string().into()))?;
+            // The refresh endpoint, possibly defaulted to the data address endpoint, is called on
+            // every refresh, so it must be allowed by the policy.
+            if let Some(refresh_endpoint) = renewal_properties.refresh_endpoint.as_deref() {
+                self.refresh_endpoint_policy
+                    .check(refresh_endpoint)
+                    .map_err(|e| HandlerError::Generic(e.to_string().into()))?;
+            }
 
             let token_data = TokenData::builder()
                 .identifier(flow.id.clone())
@@ -335,9 +339,9 @@ impl<Tx> SigletDataFlowHandler<Tx> {
                 .participant_id(flow.participant_id.clone())
                 .counter_party_id(flow.counter_party_id.clone())
                 .token(renewal_properties.token)
-                .refresh_token(renewal_properties.refresh_token)
-                .expires_at(renewal_properties.expires_at)
-                .refresh_endpoint(renewal_properties.refresh_endpoint)
+                .maybe_refresh_token(renewal_properties.refresh_token)
+                .maybe_expires_at(renewal_properties.expires_at)
+                .maybe_refresh_endpoint(renewal_properties.refresh_endpoint)
                 .endpoint(data_address.endpoint.to_string())
                 .build();
 
@@ -505,78 +509,93 @@ const MAX_EXPIRES_IN_SECONDS: i64 = 30 * 24 * 3600;
 /// `0..=MAX_EXPIRES_IN_SECONDS` are rejected instead of overflowing the timestamp arithmetic.
 fn expires_at_from(expires_in: i64) -> HandlerResult<chrono::DateTime<Utc>> {
     if !(0..=MAX_EXPIRES_IN_SECONDS).contains(&expires_in) {
-        return Err(HandlerError::Generic(
-            format!("expiresIn must be between 0 and {} seconds", MAX_EXPIRES_IN_SECONDS).into(),
-        ));
+        return Err(HandlerError::InvalidRequest(format!(
+            "expiresIn must be between 0 and {} seconds",
+            MAX_EXPIRES_IN_SECONDS
+        )));
     }
     Ok(Utc::now() + chrono::TimeDelta::seconds(expires_in))
 }
 
-struct RenewalProperties {
-    token: String,
-    refresh_endpoint: String,
-    refresh_token: String,
-    expires_at: chrono::DateTime<chrono::Utc>,
+/// Parses a counterparty-supplied `expiresIn` value into an absolute expiry.
+fn parse_expires_in(value: &str) -> HandlerResult<chrono::DateTime<Utc>> {
+    let expires_in = value
+        .parse::<i64>()
+        .map_err(|_| HandlerError::InvalidRequest("Invalid expiresIn format".to_string()))?;
+    expires_at_from(expires_in)
 }
 
+fn required_property<'a>(data_address: &'a DataAddress, name: &str, label: &str) -> HandlerResult<&'a str> {
+    data_address
+        .get_property(name)
+        .ok_or_else(|| HandlerError::InvalidRequest(format!("Data address must contain a {} property", label)))
+}
+
+/// The token and renewal data read from a data address sent by the counterparty.
+struct RenewalProperties {
+    token: String,
+    refresh_endpoint: Option<String>,
+    refresh_token: Option<String>,
+    expires_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+/// Reads the token and the optional DPS Token Renewal profile properties.
+///
+/// Only `authorization` is required. `refreshToken` is optional; when it is present `expiresIn` is
+/// required and `refreshEndpoint` defaults to the data address `endpoint`. An `expiresIn` without a
+/// `refreshToken` is kept, so the token is served until it expires and is never refreshed.
 fn read_renewal_properties(data_address: &DataAddress) -> HandlerResult<RenewalProperties> {
-    let token = data_address
-        .get_property("authorization")
-        .ok_or_else(|| HandlerError::Generic("Data address must contain an authorization property".into()))?;
+    let token = required_property(data_address, "authorization", "authorization")?;
+    let refresh_token = data_address.get_property("refreshToken");
 
-    let refresh_token = data_address
-        .get_property("refreshToken")
-        .ok_or_else(|| HandlerError::Generic("Data address must contain a refreshToken property".into()))?;
+    let expires_at = match (data_address.get_property("expiresIn"), refresh_token) {
+        (Some(expires_in), _) => Some(parse_expires_in(expires_in)?),
+        (None, Some(_)) => {
+            return Err(HandlerError::InvalidRequest(
+                "Data address must contain an expiresIn property when it contains a refreshToken".to_string(),
+            ));
+        }
+        (None, None) => None,
+    };
 
-    let refresh_endpoint = data_address
-        .get_property("refreshEndpoint")
-        .ok_or_else(|| HandlerError::Generic("Data address must contain a refreshEndpoint property".into()))?;
-
-    let expires_in = data_address
-        .get_property("expiresIn")
-        .ok_or_else(|| HandlerError::Generic("Data address must contain an expiresIn property".into()))
-        .and_then(|s| {
-            s.parse::<i64>()
-                .map_err(|_| HandlerError::Generic("Invalid expiresIn format".into()))
-        })?;
-
-    let expires_at = expires_at_from(expires_in)?;
+    let refresh_endpoint = refresh_token.map(|_| {
+        data_address
+            .get_property("refreshEndpoint")
+            .map(str::to_string)
+            .unwrap_or_else(|| data_address.endpoint.to_string())
+    });
 
     Ok(RenewalProperties {
         token: token.to_string(),
-        refresh_token: refresh_token.to_string(),
-        refresh_endpoint: refresh_endpoint.to_string(),
+        refresh_token: refresh_token.map(str::to_string),
+        refresh_endpoint,
         expires_at,
     })
 }
 
+/// Reads the token and the Tractus-X renewal properties, which are all required.
 fn read_tx_renewal_properties(data_address: &DataAddress) -> HandlerResult<RenewalProperties> {
-    let token = data_address
-        .get_property("https://w3id.org/edc/v0.0.1/ns/authorization")
-        .ok_or_else(|| HandlerError::Generic("Data address must contain an authorization property".into()))?;
-
-    let refresh_token = data_address
-        .get_property("https://w3id.org/tractusx/auth/refreshToken")
-        .ok_or_else(|| HandlerError::Generic("Data address must contain a refreshToken property".into()))?;
-
-    let refresh_endpoint = data_address
-        .get_property("https://w3id.org/tractusx/auth/refreshEndpoint")
-        .ok_or_else(|| HandlerError::Generic("Data address must contain a refreshEndpoint property".into()))?;
-
-    let expires_in = data_address
-        .get_property("https://w3id.org/tractusx/auth/expiresIn")
-        .ok_or_else(|| HandlerError::Generic("Data address must contain an expiresIn property".into()))
-        .and_then(|s| {
-            s.parse::<i64>()
-                .map_err(|_| HandlerError::Generic("Invalid expiresIn format".into()))
-        })?;
-
-    let expires_at = expires_at_from(expires_in)?;
+    let token = required_property(
+        data_address,
+        "https://w3id.org/edc/v0.0.1/ns/authorization",
+        "authorization",
+    )?;
+    let refresh_token = required_property(
+        data_address,
+        "https://w3id.org/tractusx/auth/refreshToken",
+        "refreshToken",
+    )?;
+    let refresh_endpoint = required_property(
+        data_address,
+        "https://w3id.org/tractusx/auth/refreshEndpoint",
+        "refreshEndpoint",
+    )?;
+    let expires_in = required_property(data_address, "https://w3id.org/tractusx/auth/expiresIn", "expiresIn")?;
 
     Ok(RenewalProperties {
         token: token.to_string(),
-        refresh_token: refresh_token.to_string(),
-        refresh_endpoint: refresh_endpoint.to_string(),
-        expires_at,
+        refresh_token: Some(refresh_token.to_string()),
+        refresh_endpoint: Some(refresh_endpoint.to_string()),
+        expires_at: Some(parse_expires_in(expires_in)?),
     })
 }
