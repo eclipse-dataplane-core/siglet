@@ -396,6 +396,58 @@ async fn test_on_started_with_tx_renewal_support_skips_token_save() {
     assert!(token_store.get_token(&participant_ctx, "flow-1").await.is_ok());
 }
 
+/// Only the DPS renewal properties are optional: the Tractus-X ones are all still required.
+#[tokio::test]
+async fn test_on_started_with_tx_renewal_support_requires_renewal_properties() {
+    use dataplane_sdk::core::db::memory::MemoryContext;
+    use dataplane_sdk::core::db::tx::TransactionalContext;
+    use dataplane_sdk::core::error::HandlerError;
+    use dataplane_sdk::core::model::data_address::DataAddress;
+
+    let token_store = Arc::new(MemoryTokenStore::new());
+    let mut mappings = HashMap::new();
+    mappings.insert(
+        "http-pull".to_string(),
+        TransferType::builder()
+            .transfer_type("http-pull".to_string())
+            .endpoint_type("HTTP".to_string())
+            .endpoint("https://pull.example.com".to_string())
+            .token_source(TokenSource::Provider)
+            .tx_renewal_support(true)
+            .build(),
+    );
+    let handler = Handler::builder()
+        .token_store(token_store.clone())
+        .token_manager(Arc::new(MockTokenManager))
+        .transfer_type_mappings(mappings)
+        .dataplane_id("dataplane-1")
+        .build();
+
+    let mut flow = create_test_flow("flow-1", "participant-1", "http-pull");
+    flow.data_address = Some(
+        DataAddress::builder()
+            .endpoint_type("HTTP")
+            .endpoint("https://pull.example.com")
+            .endpoint_properties(vec![
+                EndpointProperty::builder()
+                    .name("https://w3id.org/edc/v0.0.1/ns/authorization")
+                    .value("token-abc")
+                    .build(),
+            ])
+            .build(),
+    );
+
+    let mut tx = MemoryContext.begin().await.unwrap();
+    let result = handler.on_started(&mut tx, &flow).await;
+    assert!(
+        matches!(&result, Err(HandlerError::InvalidRequest(msg)) if msg.contains("refreshToken")),
+        "{result:?}"
+    );
+
+    let participant_ctx = ParticipantContext::builder().id("context-1").build();
+    assert!(token_store.get_token(&participant_ctx, "flow-1").await.is_err());
+}
+
 #[tokio::test]
 async fn test_on_started_without_tx_renewal_support_saves_token() {
     use dataplane_sdk::core::db::memory::MemoryContext;

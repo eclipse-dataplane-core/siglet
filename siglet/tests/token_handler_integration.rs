@@ -82,6 +82,81 @@ impl TokenClient for NoOpTokenClient {
     }
 }
 
+/// Serves the token API over `token_store` on a free local port and returns the port.
+async fn serve(token_store: Arc<MemoryTokenStore>) -> u16 {
+    let token_client_api = Arc::new(
+        TokenClientApi::builder()
+            .lock_manager(Arc::new(MemoryLockManager::new()))
+            .token_store(token_store)
+            .token_client(Arc::new(NoOpTokenClient))
+            .build(),
+    );
+
+    let handler = TokenApiHandler::builder()
+        .token_client_api(token_client_api)
+        .token_manager(Arc::new(NoOpTokenManager))
+        .build();
+
+    let port = get_available_port();
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, handler.router(AuthLayer::Disabled))
+            .await
+            .unwrap();
+    });
+
+    wait_for_port_ready(addr, Duration::from_secs(5)).await.unwrap();
+    port
+}
+
+/// Builds a stored token for `flow_id` that carries no renewal data.
+fn token_without_renewal_data(flow_id: &str, expires_at: Option<chrono::DateTime<Utc>>) -> TokenData {
+    TokenData::builder()
+        .participant_context("ctx-123")
+        .participant_id("participant-1")
+        .counter_party_id("counter-party-1")
+        .identifier(flow_id)
+        .token("access-token-value")
+        .maybe_expires_at(expires_at)
+        .endpoint("https://example.com/data")
+        .build()
+}
+
+/// A counterparty may send a data address without token renewal properties. Such a token is served
+/// while it is valid; once it expires it cannot be refreshed and the API answers 410 Gone.
+#[tokio::test]
+async fn test_get_token_without_renewal_data() {
+    let token_store = Arc::new(MemoryTokenStore::new());
+    for token in [
+        token_without_renewal_data("no-expiry", None),
+        token_without_renewal_data("valid", Some(Utc::now() + chrono::Duration::hours(1))),
+        token_without_renewal_data("expired", Some(Utc::now() - chrono::Duration::seconds(1))),
+    ] {
+        token_store.save_token(token).await.unwrap();
+    }
+
+    let port = serve(token_store).await;
+    let client = reqwest::Client::new();
+    let get = |flow_id: &str| {
+        client
+            .get(format!("http://127.0.0.1:{}/tokens/ctx-123/{}", port, flow_id))
+            .send()
+    };
+
+    for flow_id in ["no-expiry", "valid"] {
+        let response = get(flow_id).await.unwrap();
+        assert_eq!(response.status(), 200, "{flow_id}");
+        let body: Value = response.json().await.unwrap();
+        assert_eq!(body["token"], "access-token-value");
+    }
+
+    let response = get("expired").await.unwrap();
+    assert_eq!(response.status(), 410);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["error"], "Token expired and cannot be renewed");
+}
+
 #[tokio::test]
 async fn test_token_operations() {
     let participant_context_id = "ctx-123";
@@ -108,29 +183,7 @@ async fn test_token_operations() {
         .await
         .unwrap();
 
-    let token_client_api = Arc::new(
-        TokenClientApi::builder()
-            .lock_manager(Arc::new(MemoryLockManager::new()))
-            .token_store(token_store)
-            .token_client(Arc::new(NoOpTokenClient))
-            .build(),
-    );
-
-    let handler = TokenApiHandler::builder()
-        .token_client_api(token_client_api)
-        .token_manager(Arc::new(NoOpTokenManager))
-        .build();
-
-    let port = get_available_port();
-    let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
-    tokio::spawn(async move {
-        axum::serve(listener, handler.router(AuthLayer::Disabled))
-            .await
-            .unwrap();
-    });
-
-    wait_for_port_ready(addr, Duration::from_secs(5)).await.unwrap();
+    let port = serve(token_store).await;
 
     let client = reqwest::Client::new();
     let url = format!(

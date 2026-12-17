@@ -19,6 +19,11 @@ impl IntoResponse for TokenApiError {
             TokenApiError::Token(TokenError::TokenNotFound { .. }) => {
                 (StatusCode::NOT_FOUND, "Token not found".to_string())
             }
+            // The counterparty sent no renewal data, so the token cannot be refreshed: a new one has
+            // to be obtained through the control plane.
+            TokenApiError::Token(TokenError::Expired { .. }) => {
+                (StatusCode::GONE, "Token expired and cannot be renewed".to_string())
+            }
             TokenApiError::Token(TokenError::NotAuthorized(msg)) => (StatusCode::UNAUTHORIZED, msg),
             TokenApiError::Token(TokenError::Invalid) => (StatusCode::UNAUTHORIZED, "Invalid token".to_string()),
             TokenApiError::Token(TokenError::VerificationError(e)) => (StatusCode::UNAUTHORIZED, e.to_string()),

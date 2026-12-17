@@ -35,16 +35,17 @@ cel = { version = "0.16.1", features = ["json"] }
 [workspace.lints.clippy]
 unwrap_used = "deny"
 
-# TEMPORARY: the multi-algorithm signing changes (dsdk-facet-rs#134) and the RustCrypto stack bump
-# (jsonwebtoken 12, ed25519-dalek 3, rsa 0.10, pkcs8 0.11; dsdk-facet-rs#144) are merged but not yet
-# released, pending Eclipse dependency vetting. Remove this section and bump the dsdk-facet-*
-# versions once the next facet release is published on crates.io. Facet and siglet must use the same
-# jsonwebtoken major: siglet passes jsonwebtoken JWK types to and from facet.
+# TEMPORARY: the multi-algorithm signing changes (dsdk-facet-rs#134), the RustCrypto stack bump
+# (jsonwebtoken 12, ed25519-dalek 3, rsa 0.10, pkcs8 0.11; dsdk-facet-rs#144) and the optional token
+# renewal data (dsdk-facet-rs#145) are merged but not yet released, pending Eclipse dependency vetting.
+# Remove this section and bump the dsdk-facet-* versions once the next facet release is published on
+# crates.io. Facet and siglet must use the same jsonwebtoken major: siglet passes jsonwebtoken JWK
+# types to and from facet.
 [patch.crates-io]
-dsdk-facet-core = { git = "https://github.com/eclipse-dataplane-core/dsdk-facet-rs", rev = "5cffc3312cec8f3e9c5a09f53bbda4fc1eef8353" }
-dsdk-facet-postgres = { git = "https://github.com/eclipse-dataplane-core/dsdk-facet-rs", rev = "5cffc3312cec8f3e9c5a09f53bbda4fc1eef8353" }
-dsdk-facet-hashicorp-vault = { git = "https://github.com/eclipse-dataplane-core/dsdk-facet-rs", rev = "5cffc3312cec8f3e9c5a09f53bbda4fc1eef8353" }
-dsdk-facet-testcontainers = { git = "https://github.com/eclipse-dataplane-core/dsdk-facet-rs", rev = "5cffc3312cec8f3e9c5a09f53bbda4fc1eef8353" }
+dsdk-facet-core = { git = "https://github.com/eclipse-dataplane-core/dsdk-facet-rs", rev = "f51c2e14ea92c2fee5b0a76585bbc956bbf67ff5" }
+dsdk-facet-postgres = { git = "https://github.com/eclipse-dataplane-core/dsdk-facet-rs", rev = "f51c2e14ea92c2fee5b0a76585bbc956bbf67ff5" }
+dsdk-facet-hashicorp-vault = { git = "https://github.com/eclipse-dataplane-core/dsdk-facet-rs", rev = "f51c2e14ea92c2fee5b0a76585bbc956bbf67ff5" }
+dsdk-facet-testcontainers = { git = "https://github.com/eclipse-dataplane-core/dsdk-facet-rs", rev = "f51c2e14ea92c2fee5b0a76585bbc956bbf67ff5" }
 # TEMPORARY: the SDK validates the flow state before calling the handler on resume/started and maps
 # invalid transitions to HTTP 400 (dataplane-sdk-rust#90), merged but not yet released. Remove these
 # entries and bump the dataplane-sdk* versions once the next SDK release is published on crates.io.
