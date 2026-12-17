@@ -73,7 +73,15 @@ transit key type:
 | `rsa-2048` / `rsa-3072` / `rsa-4096` | `RS256` (default), `RS384`, `RS512`, `PS256`, `PS384`, `PS512` |
 
 For RSA keys, `token.signing_algorithm` picks the variant. `ecdsa-p521` is not supported (there is no ES512 support in
-the underlying JWT library), and neither are symmetric keys. The token is a standard JWT with the following claims:
+the underlying JWT library), and neither are symmetric keys.
+
+The JWS `typ` header is `JWT` by default. Set `token.jwt_type = "at+jwt"` to mark tokens as OAuth 2.0 access tokens
+as defined by [RFC 9068](https://datatracker.ietf.org/doc/html/rfc9068#section-2.1), which the DPS Access Token Claims
+profile references.
+
+The token is a standard JWT with the following claims, a superset of the claim set required by the DPS
+[Access Token Claims](https://github.com/eclipse-dataplane-signaling/profiles/blob/main/specifications/profiles/access-token-claims.md)
+profile:
 
 ### Standard Claims
 
@@ -89,14 +97,20 @@ the underlying JWT library), and neither are symmetric keys. The token is a stan
 
 ### Custom Claims (Data Flow Context)
 
+Every issued token carries the data flow it grants access to:
+
+| Claim        | Description                                                      |
+|--------------|------------------------------------------------------------------|
+| `dataFlowId` | The data flow ID (the transfer process ID of the control plane). |
+
 When a token is issued for a provider-initiated flow, additional claims are flattened into the JWT:
 
-| Claim            | Description                              |
-|------------------|------------------------------------------|
-| `agreementId`    | The contract agreement ID from the flow. |
-| `participantId`  | The participant context ID.              |
-| `counterPartyId` | The counter-party's ID.                  |
-| `datasetId`      | The dataset being transferred.           |
+| Claim            | Description                                  |
+|------------------|----------------------------------------------|
+| `agreementId`    | The contract agreement ID from the flow.     |
+| `participantId`  | The participant ID (identity) from the flow. |
+| `counterPartyId` | The counter-party's ID.                      |
+| `datasetId`      | The dataset being transferred.               |
 
 Custom claims **cannot** override reserved claims (`iss`, `sub`, `aud`, `exp`, `iat`, `nbf`, `jti`).
 
@@ -141,6 +155,7 @@ JSON array or object, not as a string.
   "iat": 1713436800,
   "exp": 1713440400,
   "jti": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+  "dataFlowId": "transfer-process-123",
   "agreementId": "contract-abc-123",
   "participantId": "participant-uuid",
   "counterPartyId": "did:web:consumer.example.com",
@@ -985,6 +1000,9 @@ server_secret = "0102030405060708090a0b0c0d0e0f10..."
 # Algorithms accepted on consumer proof JWTs verified against DID documents.
 # Default: all of EdDSA, ES256, ES384, RS256, RS384, RS512, PS256, PS384, PS512.
 # allowed_algorithms = ["EdDSA", "ES256"]
+# JWS `typ` header of issued access tokens. Default: "JWT". Use "at+jwt" for RFC 9068
+# access tokens (DPS Access Token Claims profile).
+# jwt_type = "at+jwt"
 
 # Which counterparty refresh endpoints Siglet will call (consumer side). The endpoint arrives in
 # the provider's data address and receives the refresh token plus a proof JWT signed with the

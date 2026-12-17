@@ -600,6 +600,10 @@ pub struct TokenConfig {
     /// proof JWTs). When unset, every supported algorithm is accepted: `EdDSA`, `ES256`, `ES384`,
     /// `RS256`, `RS384`, `RS512`, `PS256`, `PS384`, `PS512`.
     pub allowed_algorithms: Option<Vec<SigningAlgorithm>>,
+    /// JWS `typ` header of the access tokens Siglet issues. When unset it is `JWT`. Set it to
+    /// `at+jwt` for access tokens as defined by RFC 9068, which the DPS Access Token Claims
+    /// profile references.
+    pub jwt_type: Option<String>,
     /// Which counterparty refresh endpoints Siglet accepts in a data address and calls to refresh
     /// a token. HTTPS-only by default; see [`RefreshEndpointPolicy`].
     ///
@@ -843,6 +847,12 @@ impl SigletConfig {
             errors.push(
                 "token.allowed_algorithms cannot be empty; omit it to accept every supported algorithm".to_string(),
             );
+        }
+
+        if let Some(jwt_type) = &self.token.jwt_type
+            && jwt_type.trim().is_empty()
+        {
+            errors.push("token.jwt_type cannot be empty when set; omit it to use \"JWT\"".to_string());
         }
 
         // A blank allowed host would never match anything, which almost certainly means a typo

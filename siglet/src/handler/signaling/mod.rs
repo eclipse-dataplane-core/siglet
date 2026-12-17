@@ -43,6 +43,8 @@ pub const CLAIM_AGREEMENT_ID: &str = "agreementId";
 pub const CLAIM_PARTICIPANT_ID: &str = "participantId";
 pub const CLAIM_COUNTER_PARTY_ID: &str = "counterPartyId";
 pub const CLAIM_DATASET_ID: &str = "datasetId";
+/// The data flow a token grants access to, as required by the DPS Access Token Claims profile.
+pub const CLAIM_DATA_FLOW_ID: &str = "dataFlowId";
 
 /// DataFlowHandler implementation for Siglet
 #[derive(Clone, Builder)]
@@ -229,7 +231,8 @@ impl<Tx> SigletDataFlowHandler<Tx> {
     /// `handle_flow`.
     ///
     /// Claims are assembled in two layers, the second able to override the first:
-    /// 1. the flow-level claims (agreement, participant, dataset, counter-party), only when
+    /// 1. the flow-level claims: `dataFlowId` on every token, as the DPS Access Token Claims
+    ///    profile requires, plus agreement, participant, dataset and counter-party only when
     ///    `required_source` is `Provider`
     /// 2. the configured claim mappings, so an operator can reshape or replace anything above
     ///
@@ -250,6 +253,7 @@ impl<Tx> SigletDataFlowHandler<Tx> {
         required_source: TokenSource,
     ) -> HandlerResult<RenewableTokenPair> {
         let mut claims: HashMap<String, Value> = HashMap::new();
+        claims.insert(CLAIM_DATA_FLOW_ID.to_string(), Value::String(flow.id.clone()));
 
         if matches!(required_source, TokenSource::Provider) {
             claims.insert(CLAIM_AGREEMENT_ID.to_string(), Value::String(flow.agreement_id.clone()));

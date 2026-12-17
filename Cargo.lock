@@ -1748,7 +1748,7 @@ checksum = "1aaf95b3e5c8f23aa320147307562d361db0ae0d51242340f558153b4eb2439b"
 [[package]]
 name = "dsdk-facet-core"
 version = "0.1.1"
-source = "git+https://github.com/eclipse-dataplane-core/dsdk-facet-rs?rev=f51c2e14ea92c2fee5b0a76585bbc956bbf67ff5#f51c2e14ea92c2fee5b0a76585bbc956bbf67ff5"
+source = "git+https://github.com/eclipse-dataplane-core/dsdk-facet-rs?rev=0ff32cd87145adbca3e59032dad2ec595500e14b#0ff32cd87145adbca3e59032dad2ec595500e14b"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -1780,7 +1780,7 @@ dependencies = [
 [[package]]
 name = "dsdk-facet-hashicorp-vault"
 version = "0.1.1"
-source = "git+https://github.com/eclipse-dataplane-core/dsdk-facet-rs?rev=f51c2e14ea92c2fee5b0a76585bbc956bbf67ff5#f51c2e14ea92c2fee5b0a76585bbc956bbf67ff5"
+source = "git+https://github.com/eclipse-dataplane-core/dsdk-facet-rs?rev=0ff32cd87145adbca3e59032dad2ec595500e14b#0ff32cd87145adbca3e59032dad2ec595500e14b"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -1800,7 +1800,7 @@ dependencies = [
 [[package]]
 name = "dsdk-facet-postgres"
 version = "0.1.1"
-source = "git+https://github.com/eclipse-dataplane-core/dsdk-facet-rs?rev=f51c2e14ea92c2fee5b0a76585bbc956bbf67ff5#f51c2e14ea92c2fee5b0a76585bbc956bbf67ff5"
+source = "git+https://github.com/eclipse-dataplane-core/dsdk-facet-rs?rev=0ff32cd87145adbca3e59032dad2ec595500e14b#0ff32cd87145adbca3e59032dad2ec595500e14b"
 dependencies = [
  "async-trait",
  "bon",
@@ -1815,7 +1815,7 @@ dependencies = [
 [[package]]
 name = "dsdk-facet-testcontainers"
 version = "0.1.1"
-source = "git+https://github.com/eclipse-dataplane-core/dsdk-facet-rs?rev=f51c2e14ea92c2fee5b0a76585bbc956bbf67ff5#f51c2e14ea92c2fee5b0a76585bbc956bbf67ff5"
+source = "git+https://github.com/eclipse-dataplane-core/dsdk-facet-rs?rev=0ff32cd87145adbca3e59032dad2ec595500e14b#0ff32cd87145adbca3e59032dad2ec595500e14b"
 dependencies = [
  "aws-config",
  "aws-sdk-s3",
