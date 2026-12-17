@@ -1584,8 +1584,9 @@ dependencies = [
 
 [[package]]
 name = "dataplane-sdk"
-version = "0.1.3"
-source = "git+https://github.com/eclipse-dataplane-core/dataplane-sdk-rust?rev=b7e0e6107528552c1d6ed7140b6df3e5171fd660#b7e0e6107528552c1d6ed7140b6df3e5171fd660"
+version = "0.1.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0ec7b7b703e5191dc8afa8aa53544d84f270eb1ac7be856ed70151f3e8557cfb"
 dependencies = [
  "async-trait",
  "bon",
@@ -1599,8 +1600,9 @@ dependencies = [
 
 [[package]]
 name = "dataplane-sdk-axum"
-version = "0.1.3"
-source = "git+https://github.com/eclipse-dataplane-core/dataplane-sdk-rust?rev=b7e0e6107528552c1d6ed7140b6df3e5171fd660#b7e0e6107528552c1d6ed7140b6df3e5171fd660"
+version = "0.1.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "313e2576389677d675ec9bfa4a19bfae9383add8a1551b7708eae35819fde9b0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1612,8 +1614,9 @@ dependencies = [
 
 [[package]]
 name = "dataplane-sdk-postgres"
-version = "0.1.3"
-source = "git+https://github.com/eclipse-dataplane-core/dataplane-sdk-rust?rev=b7e0e6107528552c1d6ed7140b6df3e5171fd660#b7e0e6107528552c1d6ed7140b6df3e5171fd660"
+version = "0.1.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e6f7e2dad12ef5580357c4d5ccfe971f090930d9e817dadabe3aa4945b7f758f"
 dependencies = [
  "async-trait",
  "bon",
@@ -1747,8 +1750,9 @@ checksum = "1aaf95b3e5c8f23aa320147307562d361db0ae0d51242340f558153b4eb2439b"
 
 [[package]]
 name = "dsdk-facet-core"
-version = "0.1.1"
-source = "git+https://github.com/eclipse-dataplane-core/dsdk-facet-rs?rev=0ff32cd87145adbca3e59032dad2ec595500e14b#0ff32cd87145adbca3e59032dad2ec595500e14b"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "966be81e8534cb81e495c536c2bb7d319ec97f32f2caee5cd99cbc9977358b3f"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -1779,8 +1783,9 @@ dependencies = [
 
 [[package]]
 name = "dsdk-facet-hashicorp-vault"
-version = "0.1.1"
-source = "git+https://github.com/eclipse-dataplane-core/dsdk-facet-rs?rev=0ff32cd87145adbca3e59032dad2ec595500e14b#0ff32cd87145adbca3e59032dad2ec595500e14b"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "27afc0438d8ff1407d7fe3802e20df3ae0eef6138b8712f4e931c18f2370e374"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -1799,8 +1804,9 @@ dependencies = [
 
 [[package]]
 name = "dsdk-facet-postgres"
-version = "0.1.1"
-source = "git+https://github.com/eclipse-dataplane-core/dsdk-facet-rs?rev=0ff32cd87145adbca3e59032dad2ec595500e14b#0ff32cd87145adbca3e59032dad2ec595500e14b"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "df618110c96e3c705537f83d67a152966daa79ca0df5c8cd2bc93e92728af101"
 dependencies = [
  "async-trait",
  "bon",
@@ -1814,8 +1820,9 @@ dependencies = [
 
 [[package]]
 name = "dsdk-facet-testcontainers"
-version = "0.1.1"
-source = "git+https://github.com/eclipse-dataplane-core/dsdk-facet-rs?rev=0ff32cd87145adbca3e59032dad2ec595500e14b#0ff32cd87145adbca3e59032dad2ec595500e14b"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e48594a179c9a413d61a79de5f168036b22f92d3fd873c759b327dabc7cf7634"
 dependencies = [
  "aws-config",
  "aws-sdk-s3",
