@@ -31,3 +31,57 @@ jobs:
 
       - name: Run tests
         run: cargo test --all-features --verbose
+
+  e2e:
+    name: E2E Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo registry and build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-e2e-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-e2e-
+
+      # Infrastructure only: `make setup` would also build the siglet image, which `make test` rebuilds.
+      - name: Prepare E2E environment (Kind)
+        working-directory: e2e
+        run: make ensure-environment
+
+      - name: Run E2E tests
+        working-directory: e2e
+        run: make test
+
+      - name: Collect diagnostics
+        if: failure()
+        env:
+          NAMESPACE: vault-e2e-test
+        run: |
+          set +e
+          kubectl get pods -n "$NAMESPACE" -o wide
+          kubectl describe pods -n "$NAMESPACE"
+          kubectl get events -n "$NAMESPACE" --sort-by=.lastTimestamp
+          for app in siglet vault postgres consumer-did signaling-jwks; do
+            echo "::group::Logs: $app"
+            kubectl logs -n "$NAMESPACE" -l "app=$app" --all-containers --prefix --tail=200
+            echo "::endgroup::"
+          done
+          exit 0
+
+      - name: Cleanup E2E environment
+        if: always()
+        working-directory: e2e
+        run: make cleanup
