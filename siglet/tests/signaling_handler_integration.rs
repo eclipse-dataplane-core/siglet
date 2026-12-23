@@ -26,6 +26,7 @@ use dsdk_facet_core::jwt::test_fixtures::{
     StaticSigningKeyResolver, StaticVerificationKeyResolver, generate_ed25519_keypair_pem,
 };
 use dsdk_facet_core::jwt::{JwkSet, JwkSetProvider, KeyFormat, LocalJwtGenerator, LocalJwtVerifier, SigningAlgorithm};
+use dsdk_facet_core::token::TokenError;
 use dsdk_facet_core::token::client::{MemoryTokenStore, TokenData, TokenStore};
 use dsdk_facet_core::token::manager::{
     JwtTokenManager, MemoryRenewableTokenStore, TokenManager, ValidatedServerSecret,
@@ -281,6 +282,121 @@ async fn test_on_terminate_removes_received_token() {
     handler.on_terminate(&mut tx, &flow).await.unwrap();
 
     let participant_ctx = ParticipantContext::builder().id("context-1").build();
+    assert!(token_store.get_token(&participant_ctx, "flow-1").await.is_err());
+}
+
+/// Asserts that neither the access token nor the refresh token issued in `response` is known to the
+/// token manager any more.
+async fn assert_issued_tokens_revoked(
+    token_manager: &JwtTokenManager,
+    response: &dataplane_sdk::core::model::messages::DataFlowStatusMessage,
+) {
+    assert!(
+        token_manager
+            .validate_token(Some("context-1"), "participant-1", &authorization(response))
+            .await
+            .is_err(),
+        "the access token must be revoked"
+    );
+    assert!(
+        !refresh_token_is_known(token_manager, response).await,
+        "the refresh token must be revoked"
+    );
+}
+
+/// The refresh token is looked up before the client's bound token is verified, so an unusable bound
+/// token is enough to tell a revoked refresh token from one that is still accepted.
+async fn refresh_token_is_known(
+    token_manager: &JwtTokenManager,
+    response: &dataplane_sdk::core::model::messages::DataFlowStatusMessage,
+) -> bool {
+    let refresh_token = response
+        .data_address
+        .as_ref()
+        .unwrap()
+        .get_property("refreshToken")
+        .unwrap();
+    match token_manager.renew("not-a-jwt", refresh_token).await {
+        Err(TokenError::NotAuthorized(message)) => message != "Invalid refresh token",
+        _ => true,
+    }
+}
+
+/// Consumer pull, provider side: completing the flow revokes the issued access and refresh tokens,
+/// and a repeated completed signal succeeds.
+#[tokio::test]
+async fn test_on_completed_provider_revokes_issued_token() {
+    let token_manager = create_jwt_token_manager();
+    let handler = SigletDataFlowHandler::builder()
+        .token_store(Arc::new(MemoryTokenStore::new()))
+        .token_manager(token_manager.clone())
+        .dataplane_id("test-dataplane")
+        .transfer_type_mappings(http_pull_mappings())
+        .build();
+
+    let mut flow = create_test_flow("flow-1", "participant-1", "http-pull");
+
+    let context = MemoryContext;
+    let mut tx = context.begin().await.unwrap();
+
+    let started = handler.on_start(&mut tx, &flow).await.unwrap();
+    token_manager
+        .validate_token(Some("context-1"), "participant-1", &authorization(&started))
+        .await
+        .expect("the token must be valid while the flow is started");
+    assert!(refresh_token_is_known(&token_manager, &started).await);
+
+    flow.state = DataFlowState::Completed;
+    handler.on_completed(&mut tx, &flow).await.unwrap();
+    assert_issued_tokens_revoked(&token_manager, &started).await;
+
+    let repeated = handler.on_completed(&mut tx, &flow).await;
+    assert!(repeated.is_ok(), "repeated completed failed: {repeated:?}");
+}
+
+/// Provider push, consumer side: completing the flow revokes the token issued on prepare.
+#[tokio::test]
+async fn test_on_completed_consumer_revokes_issued_token_for_push() {
+    let token_manager = create_jwt_token_manager();
+    let handler = SigletDataFlowHandler::builder()
+        .token_store(Arc::new(MemoryTokenStore::new()))
+        .token_manager(token_manager.clone())
+        .dataplane_id("test-dataplane")
+        .transfer_type_mappings(http_push_mappings())
+        .build();
+
+    let mut flow = create_test_flow("flow-1", "participant-1", "http-push");
+    flow.kind = DataFlowType::Consumer;
+
+    let context = MemoryContext;
+    let mut tx = context.begin().await.unwrap();
+
+    let prepared = handler.on_prepare(&mut tx, &flow).await.unwrap();
+    token_manager
+        .validate_token(Some("context-1"), "participant-1", &authorization(&prepared))
+        .await
+        .expect("the token must be valid before the flow is completed");
+
+    flow.state = DataFlowState::Completed;
+    handler.on_completed(&mut tx, &flow).await.unwrap();
+    assert_issued_tokens_revoked(&token_manager, &prepared).await;
+}
+
+/// A received token stored by `on_started` is removed on completed.
+#[tokio::test]
+async fn test_on_completed_removes_received_token() {
+    let token_store = Arc::new(MemoryTokenStore::new());
+    let handler = consumer_handler(token_store.clone());
+    let flow = flow_with_properties(&[("authorization", "access-token-value")]);
+
+    let context = MemoryContext;
+    let mut tx = context.begin().await.unwrap();
+
+    handler.on_started(&mut tx, &flow).await.unwrap();
+    let participant_ctx = ParticipantContext::builder().id("context-1").build();
+    assert!(token_store.get_token(&participant_ctx, "flow-1").await.is_ok());
+
+    handler.on_completed(&mut tx, &flow).await.unwrap();
     assert!(token_store.get_token(&participant_ctx, "flow-1").await.is_err());
 }
 

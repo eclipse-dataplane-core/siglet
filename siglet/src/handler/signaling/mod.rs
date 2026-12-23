@@ -466,6 +466,13 @@ impl<Tx: Send> DataFlowHandler for SigletDataFlowHandler<Tx> {
         self.cleanup_tokens(flow, &participant_context).await
     }
 
+    /// COMPLETED is a terminal state, so access ends as it does on terminate. The SDK rejects a later
+    /// terminate for a completed flow, so a token left here could not be revoked through signaling.
+    async fn on_completed(&self, _tx: &mut Self::Transaction, flow: &DataFlow) -> HandlerResult<()> {
+        let participant_context = Self::build_participant_context(flow);
+        self.cleanup_tokens(flow, &participant_context).await
+    }
+
     async fn on_started(&self, _tx: &mut Self::Transaction, flow: &DataFlow) -> HandlerResult<()> {
         self.store_received_token(flow).await
     }
