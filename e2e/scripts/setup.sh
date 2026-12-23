@@ -82,7 +82,7 @@ echo ""
 echo "Deploying Vault..."
 kubectl apply -f "${MANIFESTS_DIR}/vault-deployment.yaml"
 echo "Waiting for Vault to be ready..."
-kubectl wait --for=condition=ready pod -l app=vault -n "${NAMESPACE}" --timeout=120s
+kubectl wait --for=condition=available deployment/vault -n "${NAMESPACE}" --timeout=120s
 echo "Vault deployed and ready"
 echo ""
 
