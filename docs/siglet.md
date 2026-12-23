@@ -13,7 +13,8 @@ of a data transfer it serves:
 
 Siglet integrates with the control plane via
 the [Data Plane Signaling (DPS) protocol](https://github.com/eclipse-dataplane-signaling/dataplane-signaling), which
-drives the token lifecycle through flow events (`on_start`, `on_prepare`, `on_started`, `on_suspend`, `on_resume`, `on_terminate`).
+drives the token lifecycle through flow events (`on_start`, `on_prepare`, `on_started`, `on_suspend`, `on_resume`,
+`on_completed`, `on_terminate`).
 
 Siglet exposes four HTTP servers:
 
@@ -210,8 +211,8 @@ verify Siglet-issued tokens, so it requires no authentication even when token-AP
 Use a standard JWT library to verify the signature, expiration, `aud`, and `iss` claims. Cache the JWKS response and
 refresh it on key rotation (when verification fails with the cached key).
 
-**Limitation**: A token that has been explicitly revoked (e.g., flow terminated early) may still pass local verification
-until it expires. If revocation must be detected immediately, use the verification endpoint below.
+**Limitation**: A token that has been explicitly revoked (e.g., flow completed or terminated early) may still pass local
+verification until it expires. If revocation must be detected immediately, use the verification endpoint below.
 
 ### Server-Side Verification Endpoint (Revocation-Aware)
 
@@ -230,7 +231,7 @@ When token-API auth is enabled, this endpoint requires a caller JWT granting the
 [Token API Authentication](#token-api-authentication)); it is distinct from the `token` being verified in the body.
 
 Siglet checks the JWT signature **and** looks up the token's `jti` in the renewable token store. If the token has been
-revoked (flow terminated), this returns `401` even if the JWT is cryptographically valid.
+revoked (flow completed, terminated or suspended), this returns `401` even if the JWT is cryptographically valid.
 
 The caller only gets claims back for tokens issued for **its own** participant context: the caller JWT's `sub` must
 equal the participant context the token was minted for. A token of another participant context is answered with `401`,
@@ -645,6 +646,7 @@ Siglet implements the DPS `DataFlowHandler` trait to participate in flow lifecyc
 | `on_prepare`   | —                                                                               | Generates token pair for client-initiated transfers                       |
 | `on_started`   | —                                                                               | Receives `DataAddress` from provider; caches access token (+ refresh data when present) |
 | `on_terminate` | Revokes token (removes from renewable store)                                    | Removes cached token                                                      |
+| `on_completed` | Revokes token (removes from renewable store)                                    | Removes cached token                                                      |
 | `on_suspend`   | Revokes token                                                                   | Removes cached token                                                      |
 | `on_resume`    | Revokes any previous token; generates a new pair and returns a new `DataAddress` | Caches the `DataAddress` sent with the resume signal; for client-initiated transfers generates a new token pair |
 
@@ -1392,9 +1394,11 @@ data:
 **Scale-out**: Multiple Siglet replicas are safe with `postgres-vault` storage. The PostgreSQL lock manager ensures only
 one replica performs a token refresh at a time per flow ID.
 
-**Token revocation**: Tokens are revoked when a flow terminates (`on_terminate`) or is suspended (`on_suspend`). The
-JWKS-based local verifier will not detect revocation until the token's `exp` is reached. Use the `/tokens/verify`
-endpoint for revocation-aware checks.
+**Token revocation**: Tokens are revoked when a flow completes (`on_completed`), terminates (`on_terminate`) or is
+suspended (`on_suspend`); the refresh token stops working as well. Requests still in flight when a flow completes may
+therefore be rejected, so completion should only be signaled once all data has been read. The JWKS-based
+local verifier will not detect revocation until the token's `exp` is reached. Use the `/tokens/verify` endpoint for
+revocation-aware checks.
 
 **Key rotation**: The Vault transit engine supports key rotation. Existing tokens signed with previous key versions
 remain verifiable because the JWKS endpoint includes all active key versions. Rotate keys with:
